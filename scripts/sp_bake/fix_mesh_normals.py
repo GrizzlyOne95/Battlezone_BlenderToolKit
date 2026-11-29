@@ -4,9 +4,12 @@ Only bytes inside existing vertex/index buffers change (NORMAL and TANGENT
 floats, triangle index order), so file size, vertex count, bone assignments,
 submeshes, LODs and every other chunk are kept byte for byte.
 
-  Tier 1 (always): triangles whose winding disagrees with all three stored
-    normals are flipped (main and generated-LOD index lists); degenerate
-    normals are replaced.
+  Tier 1 (always): degenerate normals are replaced. With --flip-winding,
+    triangles whose winding disagrees with all three stored normals are also
+    flipped (main and generated-LOD index lists). This is off by default:
+    stock normals are junk on some faces, so the test flags correctly wound
+    triangles too, and flipping them makes them back-face culled holes in
+    game (CR b95c2bb6 flipped 724 triangles in 83 meshes, e.g. avartl).
   Tier 2 (--recompute DEG): every normal is rederived: angle-weighted, welded
     by position so UV seams stay smooth, split where faces differ by more than
     DEG. A vertex the mesh does not split across a hard edge gets the blend of
@@ -142,7 +145,7 @@ def _reversed(pos, nrm, tri):
     return (dots < 0).all(axis=1) & (area2 > 1e-12)
 
 
-def fix(data, recompute=None, skip=None, flip=True):
+def fix(data, recompute=None, skip=None, flip=False):
     d = bytearray(data)
     subs, lods, edges = parse(bytes(d))
     report = {"submeshes": [], "edge_lists": edges, "lod_levels": len(lods)}
@@ -300,7 +303,7 @@ def _put(arrs, src, off, vals):
     a[:, off:off + 4 * vals.shape[1]] = vals.astype("<f4").view(np.uint8).reshape(len(a), -1)
 
 
-def split_fix(data, smooth_deg, skip=None, flip=True, cluster_deg=8.0, min_area_frac=0.0):
+def split_fix(data, smooth_deg, skip=None, flip=False, cluster_deg=8.0, min_area_frac=0.0):
     """min_area_frac: a hard-edge split is only made when the faces on that side
     of the vertex cover at least this fraction of the bounding-box diagonal squared."""
     d = bytes(data)
@@ -469,14 +472,16 @@ def main():
                     help="rederive normals and duplicate vertices that span edges sharper than DEG")
     ap.add_argument("--min-area", type=float, default=1e-4, metavar="FRAC",
                     help="with --split: merge hard-edge splits smaller than FRAC * bbox diagonal^2 (0 = split all)")
-    ap.add_argument("--keep-winding", action="store_true")
+    ap.add_argument("--flip-winding", action="store_true",
+                    help="also flip triangles whose winding disagrees with all three normals (unsafe on stock normals)")
+    ap.add_argument("--keep-winding", action="store_true", help=argparse.SUPPRESS)  # old flag; now the default
     ap.add_argument("--report", action="store_true", help="measure only, write nothing")
     a = ap.parse_args()
     skip = re.compile(a.skip_material, re.I) if a.skip_material else None
     if a.split is not None:
-        out, rep = split_fix(a.src.read_bytes(), a.split, skip, not a.keep_winding, min_area_frac=a.min_area)
+        out, rep = split_fix(a.src.read_bytes(), a.split, skip, a.flip_winding, min_area_frac=a.min_area)
     else:
-        out, rep = fix(a.src.read_bytes(), a.recompute, skip, not a.keep_winding)
+        out, rep = fix(a.src.read_bytes(), a.recompute, skip, a.flip_winding)
     print(json.dumps(rep, indent=1))
     if a.dst and not a.report:
         a.dst.write_bytes(out)
