@@ -1422,10 +1422,15 @@ def bCreateSubMeshes(meshData, meshName, import_params):
                     if count == 1:
                         edge.use_edge_sharp = True
 
-        # remove doubles
-        bpy.ops.object.editmode_toggle()
-        bpy.ops.mesh.remove_doubles(threshold=0.001)
-        bpy.ops.object.editmode_toggle()
+        # Drop degenerate triangles (a repeated vertex index, e.g. 3 in CR's
+        # cvtnk.mesh) first: edit mode and bmesh remove_doubles never return
+        # on such faces in Blender 5.2. Then weld via bmesh, not edit mode.
+        me.validate(clean_customdata=False)
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=0.001)
+        bm.to_mesh(me)
+        bm.free()
 
         # try to set custom normals
         if import_params["normal_mode"] == "custom":
