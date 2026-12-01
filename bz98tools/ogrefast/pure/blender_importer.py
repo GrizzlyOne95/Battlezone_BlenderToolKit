@@ -29,6 +29,10 @@ def load(
     folder, mesh_file = os.path.split(filepath)
     serializer = KenshiObjectSerializer()
     serializer.add_resource_location(folder)
+    # Mods may keep fixed meshes and their skeletons in sibling folders
+    # (e.g. Assets/ModelFixes and Assets/Models); the mesh's own folder wins.
+    for sibling in _sibling_folders(folder):
+        serializer.add_resource_location(sibling)
     # Unsupported mesh-animation data, scale-key skeleton animations or linked
     # animation sources raise here before Blender is modified, allowing
     # backend.py to hand the file to the legacy XML importer safely.
@@ -113,3 +117,21 @@ def load(
 
 
 __all__ = ["load"]
+
+
+def _sibling_folders(folder):
+    """Other subfolders of ``folder``'s parent, sorted, for skeleton lookup."""
+    folder = os.path.abspath(folder)
+    parent = os.path.dirname(folder)
+    if not parent or parent == folder:
+        return []
+    try:
+        names = sorted(os.listdir(parent))
+    except OSError:
+        return []
+    siblings = []
+    for name in names:
+        path = os.path.join(parent, name)
+        if os.path.normcase(path) != os.path.normcase(folder) and os.path.isdir(path):
+            siblings.append(path)
+    return siblings
