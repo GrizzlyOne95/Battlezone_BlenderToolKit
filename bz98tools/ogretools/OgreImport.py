@@ -227,12 +227,10 @@ def _try_apply_custom_split_normals(operator, me, raw_normals, label):
         return False
 
 
-def _run_converter(args):
-    try:
-        result = subprocess.run(args, check=False)
-        return result.returncode == 0
-    except Exception:
-        return False
+def _run_converter(args, xml_path):
+    from .xml_converter_run import run_converter
+
+    return run_converter(args, xml_path)
 
 
 def GetValidBlenderName(name):
@@ -1498,9 +1496,7 @@ def convertXML(convertor, filename, use_existing=True):
     else:
         print("Execute: ", convertor, filename)
         try:
-            return _run_converter([convertor, filename]) and os.path.isfile(
-                filename + ".xml"
-            )
+            return _run_converter([convertor, filename], filename + ".xml")
         except:
             print("Error: Could not run", convertor)
             return False
