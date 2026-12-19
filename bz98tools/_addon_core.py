@@ -135,6 +135,24 @@ TERNARY_ITEMS = [
     ("NO", "Force No", "Force disabled"),
 ]
 
+OGRE_NORMAL_SOURCE_ITEMS = (
+    ("stored", "Stored", "The GEO's own vertex normals"),
+    ("smooth", "Smooth", "Average of the face normals meeting at each position within a part"),
+    ("flat", "Flat", "Each face's own normal"),
+)
+
+OGRE_MATERIAL_NAME_ITEMS = (
+    ("porter", "Porter", "<model>_BZBase_<texture> materials and <texture>_D textures"),
+    ("model", "Model", "<model>_<texture> for both (cannot clash with stock files)"),
+    ("texture", "Texture", "The legacy texture name, as stock conversions use"),
+)
+
+OGRE_TEXTURE_FORMAT_ITEMS = (
+    ("dds", "DDS", "Uncompressed DDS"),
+    ("png", "PNG", "PNG"),
+    ("none", "None", "Do not write textures"),
+)
+
 NORMAL_MODE_ITEMS = (
     ("CORRECT", "Correct Inverted", "Detect and flip mostly-inverted normals (default)"),
     ("NONE", "Leave Unchanged", "Do not modify normals"),
@@ -220,6 +238,11 @@ EXPORT_PRESET_PROPERTY_NAMES = {
         "ogre_name",
         "ogre_suffix",
         "ogre_flat_colors",
+        "ogre_normal_mode",
+        "ogre_normals",
+        "ogre_material_names",
+        "ogre_texture_format",
+        "ogre_exact",
         "ogre_bounds_mult",
         "ogre_act_path",
         "ogre_config_path",
@@ -237,6 +260,12 @@ EXPORT_PRESET_PROPERTY_NAMES = {
         "ogre_name",
         "ogre_suffix",
         "ogre_flat_colors",
+        "ogre_normal_mode",
+        "ogre_normals",
+        "ogre_material_names",
+        "ogre_texture_format",
+        "ogre_exact",
+        "ogre_bands",
         "ogre_bounds_mult",
         "ogre_act_path",
         "ogre_config_path",
@@ -268,6 +297,12 @@ EXPORT_PRESET_PROPERTY_NAMES = {
         "ogre_name",
         "ogre_suffix",
         "ogre_flat_colors",
+        "ogre_normal_mode",
+        "ogre_normals",
+        "ogre_material_names",
+        "ogre_texture_format",
+        "ogre_exact",
+        "ogre_bands",
         "ogre_bounds_mult",
         "ogre_act_path",
         "ogre_config_path",
@@ -2218,6 +2253,10 @@ def _draw_shared_autoport_options(layout, operator):
     layout.prop(operator, "ogre_suffix")
     layout.prop(operator, "ogre_flat_colors")
     layout.prop(operator, "ogre_normal_mode")
+    layout.prop(operator, "ogre_normals")
+    layout.prop(operator, "ogre_material_names")
+    layout.prop(operator, "ogre_texture_format")
+    layout.prop(operator, "ogre_exact")
     layout.prop(operator, "ogre_bounds_mult")
     layout.prop(operator, "ogre_act_path")
     layout.prop(operator, "ogre_config_path")
@@ -6058,6 +6097,37 @@ class ExportGEO(bpy.types.Operator, ExportHelper):
         default="CORRECT",
     )
 
+    ogre_normals: EnumProperty(
+        name="Normals",
+        description="Porter --normals. Where the vertex normals come from.",
+        items=OGRE_NORMAL_SOURCE_ITEMS,
+        default="stored",
+    )
+
+    ogre_material_names: EnumProperty(
+        name="Material Names",
+        description="Porter --materialnames. How materials and textures are named.",
+        items=OGRE_MATERIAL_NAME_ITEMS,
+        default="porter",
+    )
+
+    ogre_texture_format: EnumProperty(
+        name="Texture Format",
+        description="Porter --texformat. Diffuse texture file format.",
+        items=OGRE_TEXTURE_FORMAT_ITEMS,
+        default="dds",
+    )
+
+    ogre_exact: BoolProperty(
+        name="Exact (Original Porter)",
+        description=(
+            "Porter --exact. Reproduce the original BZRModelPorter byte for byte: "
+            "no normal correction, turret cockpit detection, POV lookup, missing-texture "
+            "fallback, bone scale or walker cockpit stabiliser, and none of the extra options"
+        ),
+        default=False,
+    )
+
     ogre_bounds_mult: FloatVectorProperty(
         name="Bounds Scale",
         description="Porter --boundsmult. Scale factors for the mesh bounds (X, Y, Z).",
@@ -6148,6 +6218,10 @@ class ExportGEO(bpy.types.Operator, ExportHelper):
                 "ogre_suffix",
                 "ogre_flat_colors",
                 "ogre_normal_mode",
+                "ogre_normals",
+                "ogre_material_names",
+                "ogre_texture_format",
+                "ogre_exact",
                 "ogre_bounds_mult",
                 "ogre_act_path",
                 "ogre_config_path",
@@ -6167,6 +6241,10 @@ class ExportGEO(bpy.types.Operator, ExportHelper):
                 "suffix": self.ogre_suffix.strip() or "_port",
                 "flat_colors": self.ogre_flat_colors,
                 "normal_mode": self.ogre_normal_mode,
+                "normals": self.ogre_normals,
+                "material_names": self.ogre_material_names,
+                "texture_format": self.ogre_texture_format,
+                "exact": self.ogre_exact,
                 "bounds_mult": list(self.ogre_bounds_mult),
                 "act_path": self.ogre_act_path.strip() or None,
                 "config_path": self.ogre_config_path.strip() or None,
@@ -6277,6 +6355,47 @@ class ExportVDF(bpy.types.Operator, ExportHelper):
         description="Porter --normalmode. Specifies how to handle normals.",
         items=NORMAL_MODE_ITEMS,
         default="CORRECT",
+    )
+
+    ogre_normals: EnumProperty(
+        name="Normals",
+        description="Porter --normals. Where the vertex normals come from.",
+        items=OGRE_NORMAL_SOURCE_ITEMS,
+        default="stored",
+    )
+
+    ogre_material_names: EnumProperty(
+        name="Material Names",
+        description="Porter --materialnames. How materials and textures are named.",
+        items=OGRE_MATERIAL_NAME_ITEMS,
+        default="porter",
+    )
+
+    ogre_texture_format: EnumProperty(
+        name="Texture Format",
+        description="Porter --texformat. Diffuse texture file format.",
+        items=OGRE_TEXTURE_FORMAT_ITEMS,
+        default="dds",
+    )
+
+    ogre_exact: BoolProperty(
+        name="Exact (Original Porter)",
+        description=(
+            "Porter --exact. Reproduce the original BZRModelPorter byte for byte: "
+            "no normal correction, turret cockpit detection, POV lookup, missing-texture "
+            "fallback, bone scale or walker cockpit stabiliser, and none of the extra options"
+        ),
+        default=False,
+    )
+
+    ogre_bands: StringProperty(
+        name="Bands",
+        description=(
+            "Porter --bands. Comma-separated bands to port, band = lod*4 + rep. "
+            "Empty = VDF 0,4 (model + cockpit) / SDF 0. Band 4 is the cockpit; "
+            "any other band replaces band 0 as the model (e.g. 8 = low-poly)"
+        ),
+        default="",
     )
 
     ogre_bounds_mult: FloatVectorProperty(
@@ -6482,6 +6601,11 @@ class ExportVDF(bpy.types.Operator, ExportHelper):
                 "ogre_suffix",
                 "ogre_flat_colors",
                 "ogre_normal_mode",
+                "ogre_normals",
+                "ogre_material_names",
+                "ogre_texture_format",
+                "ogre_exact",
+                "ogre_bands",
                 "ogre_bounds_mult",
                 "ogre_act_path",
                 "ogre_config_path",
@@ -6516,6 +6640,11 @@ class ExportVDF(bpy.types.Operator, ExportHelper):
                 "suffix": self.ogre_suffix.strip() or "_port",
                 "flat_colors": self.ogre_flat_colors,
                 "normal_mode": self.ogre_normal_mode,
+                "normals": self.ogre_normals,
+                "material_names": self.ogre_material_names,
+                "texture_format": self.ogre_texture_format,
+                "exact": self.ogre_exact,
+                "bands": self.ogre_bands.strip() or None,
                 "bounds_mult": list(self.ogre_bounds_mult),
                 "act_path": self.ogre_act_path.strip() or None,
                 "config_path": self.ogre_config_path.strip() or None,
@@ -6584,6 +6713,7 @@ class ExportVDF(bpy.types.Operator, ExportHelper):
         port.prop(self, "auto_port_ogre")
         if self.auto_port_ogre:
             _draw_shared_autoport_options(port, self)
+            port.prop(self, "ogre_bands")
             _draw_vdf_autoport_options(port, self, scene=scene)
 
 
@@ -6657,6 +6787,47 @@ class ExportSDF(bpy.types.Operator, ExportHelper):
         description="Porter --normalmode. Specifies how to handle normals.",
         items=NORMAL_MODE_ITEMS,
         default="CORRECT",
+    )
+
+    ogre_normals: EnumProperty(
+        name="Normals",
+        description="Porter --normals. Where the vertex normals come from.",
+        items=OGRE_NORMAL_SOURCE_ITEMS,
+        default="stored",
+    )
+
+    ogre_material_names: EnumProperty(
+        name="Material Names",
+        description="Porter --materialnames. How materials and textures are named.",
+        items=OGRE_MATERIAL_NAME_ITEMS,
+        default="porter",
+    )
+
+    ogre_texture_format: EnumProperty(
+        name="Texture Format",
+        description="Porter --texformat. Diffuse texture file format.",
+        items=OGRE_TEXTURE_FORMAT_ITEMS,
+        default="dds",
+    )
+
+    ogre_exact: BoolProperty(
+        name="Exact (Original Porter)",
+        description=(
+            "Porter --exact. Reproduce the original BZRModelPorter byte for byte: "
+            "no normal correction, turret cockpit detection, POV lookup, missing-texture "
+            "fallback, bone scale or walker cockpit stabiliser, and none of the extra options"
+        ),
+        default=False,
+    )
+
+    ogre_bands: StringProperty(
+        name="Bands",
+        description=(
+            "Porter --bands. Comma-separated bands to port, band = lod*4 + rep. "
+            "Empty = VDF 0,4 (model + cockpit) / SDF 0. Band 4 is the cockpit; "
+            "any other band replaces band 0 as the model (e.g. 8 = low-poly)"
+        ),
+        default="",
     )
 
     ogre_bounds_mult: FloatVectorProperty(
@@ -6758,6 +6929,11 @@ class ExportSDF(bpy.types.Operator, ExportHelper):
                 "ogre_suffix",
                 "ogre_flat_colors",
                 "ogre_normal_mode",
+                "ogre_normals",
+                "ogre_material_names",
+                "ogre_texture_format",
+                "ogre_exact",
+                "ogre_bands",
                 "ogre_bounds_mult",
                 "ogre_act_path",
                 "ogre_config_path",
@@ -6777,6 +6953,11 @@ class ExportSDF(bpy.types.Operator, ExportHelper):
                 "suffix": self.ogre_suffix.strip() or "_port",
                 "flat_colors": self.ogre_flat_colors,
                 "normal_mode": self.ogre_normal_mode,
+                "normals": self.ogre_normals,
+                "material_names": self.ogre_material_names,
+                "texture_format": self.ogre_texture_format,
+                "exact": self.ogre_exact,
+                "bands": self.ogre_bands.strip() or None,
                 "bounds_mult": list(self.ogre_bounds_mult),
                 "act_path": self.ogre_act_path.strip() or None,
                 "config_path": self.ogre_config_path.strip() or None,
@@ -6829,6 +7010,7 @@ class ExportSDF(bpy.types.Operator, ExportHelper):
         port.prop(self, "auto_port_ogre")
         if self.auto_port_ogre:
             _draw_shared_autoport_options(port, self)
+            port.prop(self, "ogre_bands")
 
 
 class BZ98TOOLS_OT_import_bzr_mesh(bpy.types.Operator, ImportHelper):

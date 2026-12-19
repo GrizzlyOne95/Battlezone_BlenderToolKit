@@ -9,9 +9,12 @@ from typing import Any
 
 import sys
 import os
+import io
 import time
+import contextlib
 import traceback
 import argparse
+from dataclasses import dataclass, field
 from argparse import ArgumentParser
 from configparser import ConfigParser
 from pathlib import Path
@@ -396,6 +399,28 @@ class BoundingBoxScaleFactors:
         self.z = z
 
 
+MATERIAL_NAME_MODES = ("porter", "model", "texture")
+TEXTURE_FORMATS = ("dds", "png", "none")
+NORMAL_SOURCES = ("stored", "smooth", "flat")
+
+
+def _choice(label, value, allowed):
+    value = str(value).lower()
+    if value not in allowed:
+        raise InvalidSettingError(f"{label} must be one of {allowed}; got {value!r}")
+    return value
+
+
+def parse_bands(text):
+    """"0,4" -> (0, 4); None/empty -> None (default bands: VDF 0,4, SDF 0)."""
+    if text is None or str(text).strip() == "":
+        return None
+    bands = tuple(int(b) for b in str(text).replace(" ", "").split(",") if b != "")
+    if not bands or any(b < 0 or b > 27 for b in bands):
+        raise ValueError(f"--bands must list bands 0-27 (lod*4 + rep); got '{text}'")
+    return bands
+
+
 class SettingsController:
     def __init__(
         self,
@@ -414,6 +439,11 @@ class SettingsController:
         boundingbox_scale_factors=None,
         nowrite=False,  # Boolean
         verbose=False,  # Boolean
+        exact=False,  # Boolean: reproduce the original BZRModelPorter byte for byte
+        bands=None,  # None, or the VDF/SDF bands (lod*4 + rep) to port
+        material_names="porter",  # porter, model or texture
+        texture_format="dds",  # dds, png or none
+        normals="stored",  # stored, smooth or flat
     ):
         self.name = name
         self.suffix = suffix
@@ -424,9 +454,22 @@ class SettingsController:
         self.skeletalanims = skeletalanims
         self.scope = scope or ScopeSettings()
         self.no_pov_rots = no_pov_rots
-        self.stabilize_walker_cockpit = stabilize_walker_cockpit
         self.flat_colors = flat_colors
+        self.exact = bool(exact)
+        # --exact switches every behaviour change off (see docs/bzrmodelporter_parity.md).
+        if self.exact:
+            normal_mode = NormalMode.NONE
+            stabilize_walker_cockpit = False
+            bands = None
+            material_names = "porter"
+            texture_format = "dds"
+            normals = "stored"
+        self.stabilize_walker_cockpit = stabilize_walker_cockpit
         self.normal_mode = normal_mode
+        self.bands = None if bands is None else tuple(int(b) for b in bands)
+        self.material_names = _choice("material_names", material_names, MATERIAL_NAME_MODES)
+        self.texture_format = _choice("texture_format", texture_format, TEXTURE_FORMATS)
+        self.normals = _choice("normals", normals, NORMAL_SOURCES)
 
         # Normalize boundingbox_scale_factors so callers can pass None,
         # a BoundingBoxScaleFactors instance, or a (x, y, z) tuple/list.
@@ -513,8 +556,116 @@ class SettingsController:
     def suppress_write(self):
         return self.nowrite
 
+    # Behaviour changes that alter output for models the original handled without
+    # error are off in exact mode. Crash fixes stay on.
+    def fixes_enabled(self):
+        return not self.exact
+
     def verbose_log(self):
         return self.verbose
+
+
+# ----------------------------------------------------------------------
+# Per-model report and dry run
+# ----------------------------------------------------------------------
+_REPORT_PATTERNS = (
+    (re.compile(r"^classLabel: (.+)$"), "  ODF {0}"),
+    (re.compile(r"^Is Pilot: (.+)$"), "  person: {0}"),
+    (re.compile(r"^Is Skeletally Animated: (.+)$"), "  skeletal animations: {0}"),
+    (re.compile(r"^Use Scope: (.+)$"), "  scope: {0}"),
+    (re.compile(r"^Seperate cockpit files: (.+)$"), "  separate cockpit files: {0}"),
+    (re.compile(r"^Turret cockpit detected.*$"), "  turret cockpit detected"),
+    (re.compile(r"^Build submesh (.+?); Material: (.+)$"), "  submesh {0}: material {1}"),
+    (re.compile(r"^Vertex count: (\d+), Tri count: (\d+)$"), "    {0} vertices, {1} triangles"),
+    (re.compile(r"^(\d+ inverted face-vertex normals .*)$"), "  {0}"),
+    (re.compile(r"^ > (Correcting normals)$"), "  {0}"),
+)
+_WARNING_PATTERNS = (
+    re.compile(r"^\s*(Could not find .+)$"),
+    re.compile(r"^\s*(Failed to .+)$"),
+    re.compile(r"^(WARNING: .+)$"),
+    re.compile(r"^!! (Error handling file .+)$"),
+)
+
+
+@dataclass
+class PortReport:
+    """What the porter decided for one model, its warnings and its files."""
+
+    source: Path
+    ok: bool = True
+    log: str = ""
+    report: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)
+    written: list = field(default_factory=list)  # files written
+    planned: list = field(default_factory=list)  # files a --nowrite run would write
+
+    def summary(self):
+        lines = [f"{self.source.name}: {'ported' if self.ok else 'nothing ported'}"]
+        lines += self.report
+        lines += [f"  warning: {w}" for w in self.warnings]
+        if self.planned:
+            lines.append(
+                "  dry run, would write: " + ", ".join(Path(p).name for p in self.planned)
+            )
+        elif self.written:
+            lines.append("  wrote: " + ", ".join(Path(p).name for p in self.written))
+        return "\n".join(lines)
+
+
+def parse_log(log):
+    """(report lines, warnings, files written, files a dry run would write) from the porter's output."""
+    report, warnings, written, planned = [], [], [], []
+    for raw in log.splitlines():
+        line = raw.rstrip()
+        for pattern, template in _REPORT_PATTERNS:
+            match = pattern.match(line)
+            if match:
+                report.append(template.format(*match.groups()))
+                break
+        for pattern in _WARNING_PATTERNS:
+            match = pattern.match(line)
+            if match and match.group(1) not in warnings:
+                warnings.append(match.group(1))
+        if line.startswith("Written to "):
+            written.append(line[len("Written to ") :])
+        elif line.startswith("*File write suppressed* "):
+            planned.append(line[len("*File write suppressed* ") :])
+    return report, warnings, written, planned
+
+
+class _Tee(io.TextIOBase):
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, text):
+        for stream in self.streams:
+            stream.write(text)
+        return len(text)
+
+    def flush(self):
+        for stream in self.streams:
+            stream.flush()
+
+
+def run_with_report(source, func, *args, echo=True, **kwargs):
+    """Run a port function, capturing its log into a PortReport.
+
+    `echo` also prints the log as it goes. A raised exception is caught, logged
+    and turned into ok=False."""
+    capture = io.StringIO()
+    stream = _Tee(sys.stdout, capture) if echo else capture
+    ok = True
+    with contextlib.redirect_stdout(stream):
+        try:
+            func(*args, **kwargs)
+        except Exception:
+            ok = False
+            print(f'!! Error handling file "{source}"')
+            print(traceback.format_exc())
+    log = capture.getvalue()
+    report, warnings, written, planned = parse_log(log)
+    return PortReport(Path(source), ok, log, report, warnings, written, planned)
 
 
 def parse_args():
@@ -555,7 +706,12 @@ The first line of the config file should be a filepath to an .act color palette 
     ap.add_argument(
         "--headlights",
         action="store_true",
-        help="Enable the automatic creation of headlights",
+        help="Create headlight bones (the default, unless --exact)",
+    )
+    ap.add_argument(
+        "--no-headlights",
+        action="store_true",
+        help="Do not create headlight bones",
     )
     ap.add_argument(
         "--person",
@@ -670,6 +826,41 @@ The first line of the config file should be a filepath to an .act color palette 
         help="Specifies how to handle normals: 'CORRECT' (default, detects and fixes inverted normals), 'NONE' (leaves normals as-is), 'FLIP' (flips all normals).",
     )
     ap.add_argument(
+        "--exact",
+        action="store_true",
+        help="Reproduce the original BZRModelPorter byte for byte: disables every behaviour change (normal correction, turret cockpit detection, POV lookup, missing-texture fallback, bone scale, walker cockpit stabiliser, headlights default) and the extra options below. Crash fixes stay.",
+    )
+    ap.add_argument(
+        "--normals",
+        action="store",
+        default="stored",
+        type=str.lower,
+        choices=list(NORMAL_SOURCES),
+        help="stored: the GEO's own vertex normals (default); smooth: average of the face normals meeting at each position within a part; flat: each face's own normal.",
+    )
+    ap.add_argument(
+        "--bands",
+        action="store",
+        default=None,
+        help="Comma-separated VDF/SDF bands to port, band = lod*4 + rep. Default VDF 0,4 (model + cockpit), SDF 0. Band 0 is the model and band 4 the cockpit; any other band replaces band 0 as the model (e.g. 8 = the low-poly model).",
+    )
+    ap.add_argument(
+        "--materialnames",
+        action="store",
+        default="porter",
+        type=str.lower,
+        choices=list(MATERIAL_NAME_MODES),
+        help="porter: <model>_BZBase_<texture> materials and <texture>_D textures (default); model: <model>_<texture> for both (cannot clash with stock); texture: the legacy texture name, as stock conversions do. Cockpit materials get a _cockpit suffix in model/texture modes.",
+    )
+    ap.add_argument(
+        "--texformat",
+        action="store",
+        default="dds",
+        type=str.lower,
+        choices=list(TEXTURE_FORMATS),
+        help="Diffuse texture format (none writes no textures).",
+    )
+    ap.add_argument(
         "--boundsmult",
         action="store",
         nargs=3,
@@ -704,7 +895,7 @@ The first line of the config file should be a filepath to an .act color palette 
     ap.add_argument(
         "--verbose",
         action="store_true",
-        help="Enable verbose logging",
+        help="Print the porter's full log (otherwise only the per-model report)",
     )
     ap.add_argument(
         "--dest",
@@ -747,6 +938,14 @@ if __name__ == "__main__":
         pass
 
     ported_bwd2_set = set()
+    results = []
+
+    def finish(result):
+        results.append(result)
+        print(result.summary())
+        if not result.ok and not args.verbose:
+            print(result.log[-1500:])
+
     for i, filepath in enumerate(args.filepaths):
         dirpath = filepath.parent
         ext = filepath.suffix
@@ -773,7 +972,7 @@ if __name__ == "__main__":
         settings = SettingsController(
             name=args.name,
             suffix=args.suffix,
-            headlights=args.headlights,
+            headlights=args.headlights or not (args.no_headlights or args.exact),
             person=args.person,
             turret=args.turret,
             cockpit=args.cockpit,
@@ -794,6 +993,11 @@ if __name__ == "__main__":
             stabilize_walker_cockpit=args.stabilizewalkercockpit,
             flat_colors=args.flatcolors,
             normal_mode=NormalMode[args.normalmode],
+            exact=args.exact,
+            bands=parse_bands(args.bands),
+            material_names=args.materialnames,
+            texture_format=args.texformat,
+            normals=args.normals,
             boundingbox_scale_factors=(
                 BoundingBoxScaleFactors(*args.boundsmult)
                 if args.boundsmult is not None
@@ -860,7 +1064,11 @@ if __name__ == "__main__":
                 if bwd2_path.resolve() in ported_bwd2_set:
                     print(f"Skipping already ported BWD2: {bwd2_path}")
                 else:
-                    port_bwd2(bwd2_path, asset_resolver, settings)
+                    finish(
+                        run_with_report(
+                            bwd2_path, port_bwd2, bwd2_path, asset_resolver, settings, echo=args.verbose
+                        )
+                    )
                     ported_bwd2_set.add(bwd2_path.resolve())
 
             elif ext.lower() in {".vdf", ".sdf"}:
@@ -868,18 +1076,33 @@ if __name__ == "__main__":
                 if filepath.resolve() in ported_bwd2_set:
                     print(f"Skipping already ported BWD2: {filepath}")
                 else:
-                    port_bwd2(filepath, asset_resolver, settings)
+                    finish(
+                        run_with_report(
+                            filepath, port_bwd2, filepath, asset_resolver, settings, echo=args.verbose
+                        )
+                    )
                     ported_bwd2_set.add(filepath.resolve())
 
             elif ext.lower() == ".geo":
                 # GEO PORT
-                port_geo(filepath, asset_resolver, settings)
+                finish(
+                    run_with_report(
+                        filepath, port_geo, filepath, asset_resolver, settings, echo=args.verbose
+                    )
+                )
 
             elif ext.lower() == ".map":
                 # MAP PORT
-                port_map(filepath, asset_resolver, settings)
+                finish(
+                    run_with_report(
+                        filepath, port_map, filepath, asset_resolver, settings, echo=args.verbose
+                    )
+                )
 
         except Exception as e:
             print(f'!! Error handling file {i+1}: "{filepath}"')
             print(traceback.format_exc())
+            results.append(PortReport(filepath, ok=False))
         print()
+
+    sys.exit(1 if any(not r.ok for r in results) else 0)

@@ -25,6 +25,7 @@ _color_palette_cache = {}
 
 
 import struct
+import zlib
 from pathlib import Path
 
 # Optional Pillow dependency: only needed for writing DDS textures
@@ -116,6 +117,50 @@ cockpit_suffix_map = {
 MaterialInfo = namedtuple("MaterialInfo", "name super_name tex_name")
 
 
+# Output naming for --materialnames / --texformat. With the default settings these
+# return exactly what the original porter hard-coded.
+def texture_out_stem(imodel, tex_name):
+    """File stem of a diffuse texture written for `tex_name` (without "_D.<ext>")."""
+    if imodel.settings.fixes_enabled() and tex_name != imodel.flat_name:
+        # A texture given with a directory or extension ("foo.tga") would have
+        # produced "foo.tga_D.dds".
+        tex_name = os.path.splitext(os.path.basename(tex_name))[0]
+    if imodel.settings.material_names == "model" and tex_name != imodel.flat_name:
+        return imodel.name + "_" + tex_name
+    return tex_name
+
+
+def texture_out_ext(settings):
+    return settings.texture_format if settings.texture_format != "none" else "dds"
+
+
+def texture_out_name(imodel, tex_name):
+    return texture_out_stem(imodel, tex_name) + "_D." + texture_out_ext(imodel.settings)
+
+
+def texture_write_enabled(settings):
+    return settings.texture_format != "none"
+
+
+def _bone_scale(transform):
+    """Bone scale from a transform's basis lengths.
+
+    A basis that is (nearly) unit length stays exactly 1, and a zero-length axis
+    (NULL slots, CR files with an all-zero transform) falls back to 1, so a part
+    can never collapse its bone to scale 0."""
+    scale = transform.compute_scale()
+    out = []
+    for value in (scale.x, scale.y, scale.z):
+        if not math.isfinite(value) or value < BONE_SCALE_EPSILON or abs(value - 1.0) < BONE_SCALE_SNAP:
+            value = 1.0
+        out.append(value)
+    return Vector3(*out)
+
+
+BONE_SCALE_EPSILON = 1e-4
+BONE_SCALE_SNAP = 1e-3
+
+
 class InterModel:
     """Intermediary model."""
 
@@ -170,6 +215,8 @@ class InterModel:
 
     def create_igeom_from_geo(self, name, geo):
         igeom = self.create_igeom(name)
+        igeom.normals_source = getattr(self.settings, "normals", "stored")
+        igeom.strip_map_ext = self.settings.fixes_enabled()
         igeom.add_geo_faces(geo)
         igeom.apply_geometry()
 
@@ -617,7 +664,7 @@ class InterModel:
                 return igeom
         return None
 
-    def load_from_object(self, bwd2, obj, asset_resolver):
+    def load_from_object(self, bwd2, obj, asset_resolver, role=None):
         if obj.name.lower() == "null":
             return
 
@@ -680,7 +727,9 @@ class InterModel:
                     geo=geo,
                 )
                 # Assign the geometry to the object appropriately
-                if obj.lod == 0 and obj.rep == 0:
+                if role is not None:  # --bands picks the role of each band
+                    type = role
+                elif obj.lod == 0 and obj.rep == 0:
                     type = "primary"
                 elif obj.lod == 1 and obj.rep == 0:
                     type = "cockpit"
@@ -689,7 +738,9 @@ class InterModel:
         # Build intermediary bone
         ibone = self.create_ibone(name=obj.name)
         ibone.set_geometry(igeom)
-        if obj.lod == 0 and obj.rep == 0:
+        if role is not None:
+            ibone.type = role
+        elif obj.lod == 0 and obj.rep == 0:
             ibone.type = "primary"
         elif obj.lod == 1 and obj.rep == 0:
             ibone.type = "cockpit"
@@ -751,8 +802,16 @@ class InterModel:
             self.mat_map[mat_info.name] = mat_info
 
     def create_material(self, name, super_name, tex_name):
+        mat_name = self.name + "_" + name
+        # --materialnames: the default keeps the original <model>_BZBase_<texture>.
+        if self.settings.material_names != "porter":
+            cockpit = "_cockpit" if super_name == "BZBaseCockpit" else ""
+            if self.settings.material_names == "model":
+                mat_name = self.name + "_" + tex_name + cockpit
+            else:
+                mat_name = tex_name + cockpit
         mat_info = MaterialInfo(
-            name=self.name + "_" + name,
+            name=mat_name,
             super_name=super_name,
             tex_name=tex_name,
         )
@@ -799,6 +858,13 @@ class InterModel:
             return "_cockpit"
 
     def get_pov_ibone(self):
+        if not self.settings.fixes_enabled():
+            # Original behaviour: bone name slice only, last match wins.
+            pov = None
+            for ibone in self.ibone_list:
+                if ibone.name.lower()[5:8] == "pov":
+                    pov = ibone
+            return pov
         pov_bones = [
             ibone
             for ibone in self.ibone_list
@@ -1185,6 +1251,8 @@ class InterGeometry:
 
         self.ibone = None
         self.iobject = None
+        self.normals_source = "stored"  # stored, smooth or flat (--normals)
+        self.strip_map_ext = False  # "cvfigh.map" -> "cvfigh" (was looked up as cvfigh.map.map)
 
     def begin_face(self, tex_name=None):
         """Begin construction of a face.
@@ -1427,13 +1495,52 @@ class InterGeometry:
             geo.vertex_normal_buffer, dtype="<3f", count=geo.vert_count
         )
 
+        # --normals smooth/flat replace the stored vertex normals with ones built
+        # from the faces (same sign convention as the stored normals: the side the
+        # corners turn towards).
+        face_normals = None
+        sums = {}
+        if self.normals_source != "stored":
+            face_normals = []
+            for face in geo.face_list:
+                total = np.zeros(3)
+                nodes = face.wireframe
+                for k in range(2, len(nodes)):
+                    p0, p1, p2 = (
+                        vpos_array[nodes[m].vertex_index].astype(np.float64)
+                        for m in (0, k - 1, k)
+                    )
+                    total += np.cross(p1 - p0, p2 - p0)
+                length = np.linalg.norm(total)
+                face_normals.append(total / length if length > 1e-12 else None)
+            if self.normals_source == "smooth":
+                for face, fn in zip(geo.face_list, face_normals):
+                    if fn is None:
+                        continue
+                    for node in face.wireframe:
+                        key = tuple(vpos_array[node.vertex_index])
+                        sums[key] = sums.get(key, np.zeros(3)) + fn
+
         # Go through the polygons of this geo and add their face-vertex data
-        for face in geo.face_list:
-            self.begin_face(face.texture_name)
+        for face_index, face in enumerate(geo.face_list):
+            texture_name = face.texture_name
+            if self.strip_map_ext and texture_name.lower().endswith(".map"):
+                texture_name = texture_name[:-4]
+            self.begin_face(texture_name)
             for facenode in face.wireframe:
+                normal = vnormal_array[facenode.vertex_index]
+                if face_normals is not None and face_normals[face_index] is not None:
+                    if self.normals_source == "flat":
+                        normal = face_normals[face_index].astype(np.float32)
+                    else:
+                        total = sums[tuple(vpos_array[facenode.vertex_index])]
+                        length = np.linalg.norm(total)
+                        normal = (
+                            total / length if length > 1e-12 else face_normals[face_index]
+                        ).astype(np.float32)
                 self.add_vertex(
                     position=vpos_array[facenode.vertex_index],
-                    normal=vnormal_array[facenode.vertex_index],
+                    normal=normal,
                     uv=(facenode.uv.u, facenode.uv.v),
                     color=(face.color.r, face.color.g, face.color.b),
                 )
@@ -1494,7 +1601,7 @@ class InterBone:
     def set_transform(self, transform):
         self.position = transform.posit()
         self.orientation = transform.compute_orientation()
-        self.size = transform.compute_scale()
+        self.size = _bone_scale(transform)
 
     def get_transform(self):
         return Transform.from_quaternion_translation(self.orientation, self.position)
@@ -1796,7 +1903,7 @@ def _resolve_act_palette(asset_resolver, map_dir=None):
     return None
 
 
-def _bzmap_to_rgba_bytes(map_source, asset_resolver, map_dir=None):
+def _bzmap_to_rgba_bytes(map_source, asset_resolver, map_dir=None, info=None):
     """
     Convert a BZMap (or a .map filepath) to raw RGBA8 bytes.
 
@@ -1806,6 +1913,9 @@ def _bzmap_to_rgba_bytes(map_source, asset_resolver, map_dir=None):
     map_dir:
         - Directory to search for ACT palettes (optional, but recommended
           when map_source is a filepath).
+
+    info:
+        - Optional dict; receives "has_alpha" (the source format carries alpha).
 
     Returns (width, height, rgba_bytes) or (None, None, None) on failure.
     """
@@ -1838,6 +1948,11 @@ def _bzmap_to_rgba_bytes(map_source, asset_resolver, map_dir=None):
 
     pixel_format = bzmap.pixel_format
     row_bytes = bzmap.row_byte_size
+    if info is not None:
+        info["has_alpha"] = pixel_format in (
+            BZMapFormat.ARGB4444,
+            BZMapFormat.ARGB8888,
+        )
 
     # INDEXED → need palette
     if pixel_format == BZMapFormat.INDEXED:
@@ -2032,12 +2147,15 @@ def _write_dds_uncompressed_rgba(width, height, rgba_bytes, out_path):
         f.write(data)
 
 
-def create_material_string(mat_name, super_mat_name, tex_name):
-    # tex_name may be a plain BZ texture name ("avcarr") or a PNG-ish name ("MyTex.png").
-    # Use the *base filename* for the DDS name, without extension.
-    base = Path(tex_name).name  # drop any directories
-    base = os.path.splitext(base)[0]  # drop .png/.tga/whatever
-    dds_name = f"{base}_D.dds"
+def create_material_string(mat_name, super_mat_name, tex_name, tex_file=None):
+    # tex_file is the diffuse file name the material points at (see texture_out_name).
+    # Without it, tex_name may be a plain BZ texture name ("avcarr") or a PNG-ish
+    # name ("MyTex.png"): use the *base filename* for the DDS name, without extension.
+    if tex_file is None:
+        base = Path(tex_name).name  # drop any directories
+        base = os.path.splitext(base)[0]  # drop .png/.tga/whatever
+        tex_file = f"{base}_D.dds"
+    dds_name = tex_file
 
     return (
         f"material {mat_name} : {super_mat_name}\n"
@@ -2093,6 +2211,9 @@ def build_mesh(imodel, type="primary"):
     if type == "cockpit":
         name += imodel.get_suffix()
     mesh.skeleton_name = f"{name}.skeleton"
+    if not imodel.settings.fixes_enabled():
+        # The original always wrote the submesh name table, even an empty one.
+        mesh.write_empty_name_table = True
     print(f"Build mesh: {name}")
 
     # Build each submesh
@@ -2115,12 +2236,10 @@ def build_mesh(imodel, type="primary"):
         aabb.max_z,
         mesh.bound_radius,
     ) = imodel.compute_bounds()
-    if imodel.settings.boundingbox_scale_factors is not None:
-        aabb.scale_from_midpoint(
-            imodel.settings.boundingbox_scale_factors.x,
-            imodel.settings.boundingbox_scale_factors.y,
-            imodel.settings.boundingbox_scale_factors.z,
-        )
+    factors = imodel.settings.boundingbox_scale_factors
+    # A (1, 1, 1) scale is a no-op that would still round-trip the box through floats.
+    if factors is not None and (factors.x, factors.y, factors.z) != (1.0, 1.0, 1.0):
+        aabb.scale_from_midpoint(factors.x, factors.y, factors.z)
     return mesh
 
 
@@ -2152,7 +2271,8 @@ def build_skeleton(imodel, type="primary"):
         else:
             ogre_bone.position = ibone.position
             ogre_bone.orientation = ibone.orientation
-        ogre_bone.scale = ibone.size
+        # The original porter left every bone at scale 1; only non-unit transforms differ.
+        ogre_bone.scale = ibone.size if imodel.settings.fixes_enabled() else Vector3(1.0, 1.0, 1.0)
 
     # Second pass: Parent the ogre bones
     for ibone in imodel.ibone_list:
@@ -2375,11 +2495,34 @@ def port_bwd2(target_filepath, asset_resolver, settings):
 
     # Load all relevant BWD2 objects and geos into the imodel
     print("Loading objects")
-    for obj in bwd2.primary_objects():
-        imodel.load_from_object(bwd2, obj, asset_resolver)
-    if is_vdf:
-        for obj in bwd2.cockpit_objects():
+    if settings.bands is None:
+        for obj in bwd2.primary_objects():
             imodel.load_from_object(bwd2, obj, asset_resolver)
+        if is_vdf:
+            for obj in bwd2.cockpit_objects():
+                imodel.load_from_object(bwd2, obj, asset_resolver)
+    else:
+        # --bands: band = lod*4 + rep. Band 4 (VDF) is the cockpit; one other band
+        # is the model (default 0). Animations only come from the real primary band.
+        model_bands = [b for b in settings.bands if b != 4]
+        if len(model_bands) > 1:
+            raise InvalidSettingError(
+                f"--bands can name one model band besides the cockpit band 4; got {list(settings.bands)}"
+            )
+        model_band = model_bands[0] if model_bands else None
+        for band, role in (
+            (model_band, "primary"),
+            (4 if (is_vdf and 4 in settings.bands) else None, "cockpit"),
+        ):
+            if band is None:
+                continue
+            if band // 4 >= bwd2.GEO.LOD.COUNT:
+                print(
+                    f"Band {band} does not exist in this {'VDF' if is_vdf else 'SDF'}; skipped"
+                )
+                continue
+            for obj in bwd2.objects(band // 4, band % 4):
+                imodel.load_from_object(bwd2, obj, asset_resolver, role)
 
     imodel.register_anims(bwd2)
 
@@ -2406,7 +2549,8 @@ def port_bwd2(target_filepath, asset_resolver, settings):
         )
         has_eyepoint = any(iobject.is_eyepoint for iobject in imodel.iobject_list)
         if (
-            is_vdf
+            settings.fixes_enabled()
+            and is_vdf
             and has_turret_rotator
             and has_cockpit_payload
             and has_eyepoint
@@ -2507,15 +2651,11 @@ def port_bwd2(target_filepath, asset_resolver, settings):
     # Determine if we should check for a special "scope" texture
     use_geometry_scope_type = settings.scope.type_geometry()
 
-    scope_tex = None
-    check_scope_tex = False
-    if imodel.use_scope and (
-        settings.scope.type_auto() or settings.scope.type_geometry()
-    ):
-        tex = settings.scope.texture
-        if tex is not None:
-            scope_tex = tex.lower()
-            check_scope_tex = True
+    scope_tex = (settings.scope.texture or "__scope").lower()  # texture may be None
+    check_scope_tex = bool(
+        imodel.use_scope
+        and (settings.scope.type_auto() or settings.scope.type_geometry())
+    )
 
     # Establish geometry groups (corresponds to submeshes)
     for gtype, iobject, igeom in imodel.iobject_igeoms():
@@ -2523,10 +2663,18 @@ def port_bwd2(target_filepath, asset_resolver, settings):
             super_name = "BZBaseCockpit"
         else:
             super_name = "BZBase"
+        # A face whose texture can't be found falls back to its flat colour instead
+        # of pointing the material at a texture that was never written.
+        texture_missing = (
+            settings.fixes_enabled()
+            and igeom.tex_name is not None
+            and not (check_scope_tex and igeom.tex_name.lower() == scope_tex)
+            and not _texture_source_exists(asset_resolver, igeom.tex_name)
+        )
         if (
             igeom.tex_name is None
             or settings.only_flat_colors_enabled()
-            or not _texture_source_exists(asset_resolver, igeom.tex_name)
+            or texture_missing
         ):
             print(
                 f"Use flat colors: {igeom.name}: {igeom.tex_name}, {settings.only_flat_colors_enabled()}"
@@ -2814,8 +2962,14 @@ def write_material(imodel, asset_resolver, suppress_write):
                         f"Material: {mat_info.name}, {mat_info.super_name}, {mat_info.tex_name}"
                     )
                     material_text += create_material_string(
-                        mat_info.name, mat_info.super_name, mat_info.tex_name
+                        mat_info.name,
+                        mat_info.super_name,
+                        mat_info.tex_name,
+                        texture_out_name(imodel, mat_info.tex_name),
                     )
+                if not imodel.settings.fixes_enabled():
+                    # The original wrote the file in text mode (platform line endings).
+                    material_text = material_text.replace("\n", os.linesep)
                 written = asset_resolver.write_text_if_changed(
                     material_filepath,
                     material_text,
@@ -2880,43 +3034,111 @@ def _png_to_rgba_bytes(png_path):
         bpy.data.images.remove(img)
 
 
+def _png_rgba_bytes(width, height, rgba_bytes):
+    """Encode RGBA8 bytes as a PNG (no Pillow)."""
+    if len(rgba_bytes) != width * height * 4:
+        raise ValueError(
+            f"rgba_bytes has wrong size: {len(rgba_bytes)}; expected {width*height*4}"
+        )
+    stride = width * 4
+    raw = b"".join(
+        b"\x00" + bytes(rgba_bytes[y * stride : (y + 1) * stride]) for y in range(height)
+    )
+
+    def chunk(kind, data):
+        body = kind + data
+        return (
+            struct.pack(">I", len(data))
+            + body
+            + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def _pillow_style_dds_bytes(width, height, rgba_bytes, has_alpha):
+    """The DDS the original porter got from Pillow: 24-bit B8G8R8 without alpha,
+    32-bit A8R8G8B8 with it. Only --exact uses this."""
+    rgba = np.frombuffer(rgba_bytes, dtype="B").reshape((-1, 4))
+    if has_alpha:
+        pixels, bitcount, mask_a, pf_flags = rgba[:, [2, 1, 0, 3]], 32, 0xFF000000, 0x41
+    else:
+        pixels, bitcount, mask_a, pf_flags = rgba[:, [2, 1, 0]], 24, 0, 0x40
+    header = (
+        b"DDS "
+        + struct.pack("<7I", 124, 0x100F, height, width, (width * bitcount + 7) // 8, 0, 0)
+        + b"\0" * 44
+        + struct.pack("<4I", 32, pf_flags, 0, bitcount)
+        + struct.pack("<4I", 0x00FF0000, 0x0000FF00, 0x000000FF, mask_a)
+        + struct.pack("<5I", 0x1000, 0, 0, 0, 0)
+    )
+    return header + pixels.tobytes()
+
+
+def _encode_texture(settings, width, height, rgba_bytes, has_alpha=True):
+    """Bytes of a diffuse texture in the --texformat file format.
+
+    `has_alpha` only matters for --exact, which reproduces Pillow's RGB/RGBA split."""
+    if settings.texture_format == "png":
+        return _png_rgba_bytes(width, height, rgba_bytes)
+    if settings.exact:
+        return _pillow_style_dds_bytes(width, height, rgba_bytes, has_alpha)
+    return _dds_uncompressed_rgba_bytes(width, height, rgba_bytes)
+
+
 def write_textures(imodel, asset_resolver, suppress_write):
     print("Writing texture files")
-    if suppress_write:
-        print("  [nowrite] Skipping texture export")
+    settings = imodel.settings
+    if not texture_write_enabled(settings):
+        print("Texture writing disabled (--texformat none)")
         return
 
+    fixes = settings.fixes_enabled()
     for tex_name in imodel.get_textures():
         if not tex_name:
             continue
 
-        base_name = os.path.splitext(tex_name)[0]
-        dds_name = base_name + "_D.dds"
-        dds_path = asset_resolver.get_output_texture_path(dds_name)
+        # The original looked the .map up by the exact name; names with a
+        # directory or extension only resolve with the fixes on.
+        base_name = os.path.splitext(tex_name)[0] if fixes else tex_name
+        out_name = texture_out_name(imodel, tex_name)
+        out_path = asset_resolver.get_output_texture_path(out_name)
 
         print(f"tex_name: {tex_name}")
-        print(f"Texture: {base_name} -> {dds_name}")
+        print(f"Texture: {base_name} -> {out_name}")
 
-        if dds_path is None:
-            print(f"  [skip] Output path disabled or already exists for {dds_name}")
+        if out_path is None:
+            print(f"  [skip] Output path disabled or already exists for {out_name}")
             continue
+        if suppress_write:
+            print(f"*File write suppressed* {out_path}")
+            continue
+
+        def write(width, height, rgba_bytes, has_alpha=True):
+            written = asset_resolver.write_bytes_if_changed(
+                out_path,
+                _encode_texture(settings, width, height, rgba_bytes, has_alpha),
+                label="texture",
+            )
+            if written:
+                print(f"Written to {out_path}")
 
         # ----------------------------------------------------
         # 1) Prefer existing PNG (no ACT / palette needed)
         # ----------------------------------------------------
-        png_basename = base_name + ".png"
-        png_path = asset_resolver.get_resource_path(png_basename)
-        if png_path is not None:
-            print(f"  Using existing PNG '{png_path}' for '{tex_name}'")
-            width, height, rgba_bytes = _png_to_rgba_bytes(png_path)
-            if width is not None and rgba_bytes is not None:
-                asset_resolver.write_bytes_if_changed(
-                    dds_path,
-                    _dds_uncompressed_rgba_bytes(width, height, rgba_bytes),
-                    label="texture",
-                )
-                continue
-            else:
+        if fixes:
+            png_path = asset_resolver.get_resource_path(base_name + ".png")
+            if png_path is not None:
+                print(f"  Using existing PNG '{png_path}' for '{tex_name}'")
+                width, height, rgba_bytes = _png_to_rgba_bytes(png_path)
+                if width is not None and rgba_bytes is not None:
+                    write(width, height, rgba_bytes)
+                    continue
                 print(
                     f"  Failed to load PNG '{png_path}', "
                     f"falling back to .map if available."
@@ -2930,11 +3152,7 @@ def write_textures(imodel, asset_resolver, suppress_write):
             and getattr(imodel, "flat_rgba", None) is not None
         ):
             width, height, rgba_bytes = imodel.flat_rgba
-            asset_resolver.write_bytes_if_changed(
-                dds_path,
-                _dds_uncompressed_rgba_bytes(width, height, rgba_bytes),
-                label="texture",
-            )
+            write(width, height, rgba_bytes, has_alpha=False)
             continue
 
         # ----------------------------------------------------
@@ -2946,11 +3164,13 @@ def write_textures(imodel, asset_resolver, suppress_write):
 
         print(f"  Loading .map: {map_filepath}")
 
+        info = {}
         try:
             width, height, rgba_bytes = _bzmap_to_rgba_bytes(
                 map_filepath,
                 asset_resolver,
                 map_dir=os.path.dirname(map_filepath),
+                info=info,
             )
         except Exception as exc:
             print(
@@ -2963,15 +3183,11 @@ def write_textures(imodel, asset_resolver, suppress_write):
         if width is None or rgba_bytes is None:
             print(
                 f"  No RGBA data for {map_filepath} ({tex_name}); "
-                f"skipping DDS write"
+                f"skipping texture write"
             )
             continue
 
-        asset_resolver.write_bytes_if_changed(
-            dds_path,
-            _dds_uncompressed_rgba_bytes(width, height, rgba_bytes),
-            label="texture",
-        )
+        write(width, height, rgba_bytes, info.get("has_alpha", True))
 
 
 def port_geo(target_filepath, asset_resolver, settings):
@@ -3011,10 +3227,15 @@ def port_geo(target_filepath, asset_resolver, settings):
     # Establish geometry groups (corresponds to submeshes)
     if igeom is not None:
         super_name = "BZBase"
+        texture_missing = (
+            settings.fixes_enabled()
+            and igeom.tex_name is not None
+            and not _texture_source_exists(asset_resolver, igeom.tex_name)
+        )
         if (
             igeom.tex_name is None
             or settings.only_flat_colors_enabled()
-            or not _texture_source_exists(asset_resolver, igeom.tex_name)
+            or texture_missing
         ):
             print(
                 f"Use flat colors: {igeom.name}: {igeom.tex_name}, {settings.only_flat_colors_enabled()}"
@@ -3103,24 +3324,23 @@ def port_geo(target_filepath, asset_resolver, settings):
 
 def port_map(filepath, asset_resolver, settings):
     """
-    Standalone .map -> uncompressed DDS (A8R8G8B8) converter.
-
-    This uses the same BZMap decoding as the main pipeline and the
-    pure-Python _bzmap_to_rgba_bytes / _write_dds_uncompressed_rgba helpers,
-    so it does not depend on Pillow.
+    Standalone .map -> texture (DDS or PNG, see --texformat) converter.
+    This uses the same BZMap decoding as the main pipeline, so it does not
+    depend on Pillow.
     """
     tex_name = filepath.stem  # name without .map
+    if not texture_write_enabled(settings):
+        print("Texture writing disabled (--texformat none)")
+        return
     map_filepath = asset_resolver.get_map_path(tex_name)
     if map_filepath is None:
         print(f"Skipping texture: {tex_name} (no .map found)")
         return
-
-    output_filename = tex_name + "_D.dds"
+    output_filename = tex_name + "_D." + texture_out_ext(settings)
     output_filepath = asset_resolver.get_output_texture_path(output_filename)
     if output_filepath is None:
         print(f"Skipping texture: {tex_name} (no output path)")
         return
-
     print(f"Texture: {tex_name}")
     try:
         bzmap = BZMap()
@@ -3132,12 +3352,13 @@ def port_map(filepath, asset_resolver, settings):
         print(traceback.format_exc())
         return
 
+    info = {}
     width, height, rgba = _bzmap_to_rgba_bytes(
         bzmap,
         asset_resolver,
         map_dir=os.path.dirname(map_filepath),
+        info=info,
     )
-
     if width is None or rgba is None:
         print(f"Failed to convert bzmap to RGBA bytes: {map_filepath} ({tex_name})")
         return
@@ -3147,7 +3368,7 @@ def port_map(filepath, asset_resolver, settings):
     else:
         written = asset_resolver.write_bytes_if_changed(
             output_filepath,
-            _dds_uncompressed_rgba_bytes(width, height, rgba),
+            _encode_texture(settings, width, height, rgba, info.get("has_alpha", True)),
             label="texture",
         )
         if written:
