@@ -83,6 +83,9 @@ def auto_port_bz98_to_ogre(exported_path: str, options: dict | None = None):
       headlights, person_mode, turret_mode, cockpit_mode, skeletalanims_mode,
       scope_mode, scope_type, scope_nation, scope_screen, scope_gun,
       scope_transform, scope_texture, no_pov_rots, stabilize_walker_cockpit
+
+    Porter parity options (see docs/bzrmodelporter_parity.md):
+      exact, bands, material_names, texture_format, normals
     """
     options = options or {}
     filepath = Path(exported_path)
@@ -131,6 +134,11 @@ def auto_port_bz98_to_ogre(exported_path: str, options: dict | None = None):
 
     normal_mode_str = options.get("normal_mode", "CORRECT")
     normal_mode = port_models.NormalMode[normal_mode_str]
+    try:
+        bands = port_models.parse_bands(options.get("bands"))
+    except ValueError as exc:
+        print(f"[bz98tools] Ogre auto-port: {exc}")
+        return {"CANCELLED"}
 
     nowrite = bool(options.get("nowrite", False))
 
@@ -202,6 +210,11 @@ def auto_port_bz98_to_ogre(exported_path: str, options: dict | None = None):
         boundingbox_scale_factors=boundingbox_scale_factors,
         nowrite=nowrite,
         verbose=False,
+        exact=bool(options.get("exact", False)),
+        bands=bands,
+        material_names=options.get("material_names") or "porter",
+        texture_format=options.get("texture_format") or "dds",
+        normals=options.get("normals") or "stored",
     )
 
     print(f"[bz98tools] Ogre auto-port: {filepath.name}")
@@ -209,9 +222,19 @@ def auto_port_bz98_to_ogre(exported_path: str, options: dict | None = None):
 
     try:
         if ext in {".vdf", ".sdf"}:
-            port_bwd2(filepath, asset_resolver, settings)
+            result = port_models.run_with_report(
+                filepath, port_bwd2, filepath, asset_resolver, settings
+            )
         else:  # ".geo"
-            port_geo(filepath, asset_resolver, settings)
+            result = port_models.run_with_report(
+                filepath, port_geo, filepath, asset_resolver, settings
+            )
+        # Per-model report (what the porter decided, warnings, files written or,
+        # with nowrite, the files a dry run would write).
+        print(result.summary())
+        if not result.ok:
+            asset_resolver.print_profile(time.perf_counter() - start)
+            return {"CANCELLED"}
 
     except Exception:
         print("[bz98tools] Ogre auto-port FAILED:")
