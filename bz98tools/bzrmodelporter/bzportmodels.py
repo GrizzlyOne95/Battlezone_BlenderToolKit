@@ -2714,6 +2714,12 @@ def port_bwd2(target_filepath, asset_resolver, settings):
         settings.scope.type_auto() and not use_geometry_scope_type
     )
 
+    # An automatic fixed scope needs an eyepoint; without one, skip the scope instead of failing the port.
+    if (imodel.use_scope and use_fixed_scope_type and settings.scope.scope_auto()
+            and imodel.get_pov_ibone() is None):
+        print("No POV found: sniper scope skipped")
+        imodel.use_scope = False
+
     if imodel.use_scope:
         if settings.scope.type_auto():
             print(f"Auto Scope")
