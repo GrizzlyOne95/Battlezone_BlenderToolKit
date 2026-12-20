@@ -89,6 +89,10 @@ class BWD2BaseSerializer(BZBaseSerializer):
         except EOFError:
             return None
         self.current_chunk_size = self.read_sint()
+        # Some tools wrote only the low two bytes of the closing EXIT size and
+        # left junk in the high two. The game loads these, and EXIT is always 8.
+        if chunk_name == "EXIT" and self.current_chunk_size & 0xFFFF == CHUNK_HEADER_SIZE:
+            self.current_chunk_size = CHUNK_HEADER_SIZE
         if self.current_chunk_size < 8:
             # The size includes the 8-byte header, and the engine walks chunks
             # by size, so anything smaller can never advance.
