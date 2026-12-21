@@ -31,6 +31,14 @@ original identifiers, labels and defaults (required for UI parity), the original
 default constants, and common Blender API boilerplate (menu append/remove, class
 registration, mode switches).
 
+## Licence
+
+All of `bz98tools/bz2/`, the `tests/*bz2*` and `tests/bz2_parity/` files and these documents
+are part of the Battlezone Blender Toolkit and are covered by its licence, the GNU General
+Public License v3.0 (see [LICENSE](../../LICENSE)). Every new source file carries the
+toolkit's GPL header. The licence questions of the original add-ons do not carry over,
+because none of their code is included.
+
 ## Credits
 
 The original Blender plug-ins for these formats were written by frute94; ZerothDivision

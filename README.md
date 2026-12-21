@@ -134,6 +134,8 @@ See [Releases](https://github.com/GrizzlyOne95/Battlezone_BlenderToolKit/release
 
 This project is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE).
 
+This includes the Battlezone II XSI, MSH, PAK and texture code in `bz98tools/bz2/`, its tests and its specifications in `docs/bz2_cleanroom/`. That code is a clean-room rewrite and contains no code from the original `io_scene_bz2xsi` / `io_scene_bz2msh` add-ons (see [docs/bz2_cleanroom](docs/bz2_cleanroom/README.md)).
+
 Portions of the importer/exporter system are derived from [Kenshi_IO_Continued](https://codeberg.org/Kindrad/Kenshi_IO_Continued), which is also licensed under GPL-3.0.
 
 The bundled native Ogre backend and related workflow ideas also draw from [Lucius64's kenshi_io_blender](https://github.com/Lucius64/kenshi_io_blender/tree/main).
