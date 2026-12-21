@@ -78,6 +78,15 @@ jobs:
       - name: Exercise rigged multi-UV fast path in Blender 5.2
         run: python tests/blender52_multi_uv_smoke.py
 
+      - name: Exercise Battlezone II shared helpers in Blender 5.2
+        run: python tests/blender52_bz2_shared.py
+
+      - name: Exercise Battlezone II XSI import/export in Blender 5.2
+        run: python tests/blender52_bz2_xsi_smoke.py
+
+      - name: Exercise Battlezone II MSH import in Blender 5.2
+        run: python tests/blender52_bz2_msh_smoke.py
+
       - name: Legacy XML import survives degenerate faces in Blender 5.2
         run: python tests/blender52_legacy_degenerate_smoke.py
 

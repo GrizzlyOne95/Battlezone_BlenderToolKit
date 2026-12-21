@@ -1,6 +1,6 @@
 # Battlezone Blender Toolkit
 
-Full Blender import/export and authoring suite for classic **Battlezone (1998)**, **The Red Odyssey**, and **Battlezone 98 Redux** workflows.
+Full Blender import/export and authoring suite for classic **Battlezone (1998)**, **The Red Odyssey**, **Battlezone 98 Redux**, and **Battlezone II / Combat Commander** workflows.
 
 The Battlezone Blender Toolkit works with classic Battlezone model formats (`.vdf`, `.sdf`, `.geo`, `.map`), Redux model formats (`.mesh`, `.skeleton`, `.material`), ZFS archives, and BZMapIO terrain workflows (`.hg2`).
 
@@ -61,11 +61,24 @@ Supported Maya versions: Maya 2027 is verified; Maya 2024 and later are expected
 - Import/export `.hg2` terrain through integrated BZMapIO map tools.
 - Paint stock and custom world terrain atlases.
 - Convert `.map` textures to `.png` on import and prepare `.dds` output on export.
+- Import and export Battlezone II / Combat Commander `.xsi`, import `.msh`, and browse or extract `.pak` archives (see [Battlezone II formats](#battlezone-ii-formats)).
 - Validate legacy model naming, hierarchy, hardpoints, LODs, pivots, collision helpers, and animation setup.
 - Author advanced engine semantics directly: part classes, ObjectFlags bit fields, VLOC part injection, damage-representation bands, authored bounds, eyepoints, and bridge/floor decks - with unknown data preserved on round trips.
 - Generate cockpit GEOs from selected LOD1 faces.
 - Create organic Redux skins from legacy GEO control pivots.
 - Use advanced VDF helpers for spinners and raw transform experiments.
+
+## Battlezone II formats
+
+`v1.6.0` adds Battlezone II and Combat Commander assets, replacing the separate `io_scene_bz2xsi` and `io_scene_bz2msh` add-ons:
+
+- `File > Import > Battlezone II XSI / PAK (.xsi, .pak)`: meshes, normals, UVs, vertex colours, materials, lights, cameras, object and skinned animation.
+- `File > Export > Battlezone II XSI (.xsi)`: meshes, materials, envelopes and animation back to the game's XSI.
+- `File > Import > Battlezone II MSH / PAK (.msh, .pak)`: rigid hierarchies, skinned armatures, animation clips, BZ2R/BZCC `.material` maps, multi-file import.
+- `File > Import > Battlezone II PAK Extract (.pak)`: extract a whole archive.
+- Texture helpers: Softimage `.pic`, `.dxtbz2` to `.dds`, BC4/BC5 DDS.
+
+The code is a clean-room rewrite tested for parity against the original add-ons; see [docs/bz2_cleanroom](docs/bz2_cleanroom/README.md).
 
 ## Documentation
 
@@ -95,6 +108,7 @@ Versioned technical notes stay in the repository:
 
 ## Latest Highlights
 
+- `v1.6.0`: adds Battlezone II / Combat Commander XSI import and export, MSH import, PAK archives and BZ2 texture formats as a clean-room rewrite of `io_scene_bz2xsi` and `io_scene_bz2msh`.
 - `v1.5.0`: adds Blender 5.2.2 / Python 3.13 Redux mesh/skeleton support through a rebuilt pure-Python Ogre binary path, including multi-UV preservation, rigging/animation support, BZR-compatible vertex-buffer organization, and topology/custom-normal fidelity fixes.
 - `v1.4.10`: added the runtime semantic-verification evidence kit and stricter reproducibility controls for advanced VDF/GEO validation.
 - `v1.4.8`: added import texture source options for stock `.map` folders and ZFS archives.
@@ -112,6 +126,7 @@ See [Releases](https://github.com/GrizzlyOne95/Battlezone_BlenderToolKit/release
 | Business Lawyer | BZMapIO map tooling |
 | Kindrad | Kenshi mesh add-on and Ogre import/export foundation |
 | Commando950 | Original Blender VDF/SDF plugin |
+| frute94 / ZerothDivision | Original Battlezone II XSI and MSH Blender plug-ins (behaviour reference for the clean-room rewrite; no code included) |
 | GrizzlyOne95 | Unified toolkit integration, additional features, bug fixes, Blender API upgrades, and workflow modernization |
 | Lucius64 / kenshi_io_blender | Inspiration and reference for modern Kenshi/Ogre mesh workflows: [github.com/Lucius64/kenshi_io_blender](https://github.com/Lucius64/kenshi_io_blender/tree/main) |
 

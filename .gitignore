@@ -4,3 +4,4 @@ dist/
 .venv-ogre52/
 artifacts/ogre-fastpath-acceptance/
 bz98tools/_cache/
+tests/bz2_parity/_out/
