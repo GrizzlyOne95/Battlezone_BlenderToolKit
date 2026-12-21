@@ -30,15 +30,16 @@ _core_unregister = unregister
 from . import makeobj_compat_ui as _makeobj_compat_ui
 from . import pilot_animation_reference_ui as _pilot_animation_reference_ui
 from . import pilot_animation_ui as _pilot_animation_ui
+from . import bz2 as _bz2
 
 # Public addon identity and release version. Keep the package name ``bz98tools``
 # stable for Blender installs and existing package-relative imports.
 bl_info = dict(bl_info)
 bl_info["name"] = "Battlezone Blender Toolkit"
 bl_info["description"] = (
-    "Import, export, validate, and author classic Battlezone and Battlezone 98 Redux assets."
+    "Import, export, validate, and author classic Battlezone, Battlezone 98 Redux and Battlezone II assets."
 )
-bl_info["version"] = (1, 5, 3)
+bl_info["version"] = (1, 6, 0)
 
 
 def register():
@@ -46,9 +47,14 @@ def register():
     _pilot_animation_ui.register()
     _pilot_animation_reference_ui.register()
     _makeobj_compat_ui.register()
+    _bz2.register()
 
 
 def unregister():
+    try:
+        _bz2.unregister()
+    except Exception as exc:
+        print(f"[bz98tools] bz2 unregister failed: {exc}")
     try:
         _makeobj_compat_ui.unregister()
     finally:

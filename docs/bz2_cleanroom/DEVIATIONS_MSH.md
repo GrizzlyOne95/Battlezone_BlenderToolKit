@@ -1,0 +1,21 @@
+# MSH deviations (clean-room implementation vs original behaviour)
+
+One line each: quirk id | original behaviour | new behaviour | why.
+
+- Empty node name (spec 3.8/5.1, sample Assimilation/Mesh/B_tug.msh) | a complete standard node record whose name is empty and fails every recovery layout aborts the whole parse (dedicated exception, no message) | after all recovery fails, the record is re-read in the standard layout with the empty name allowed; the node imports (Blender names the object/mesh "Object"/"Mesh") | DECISIONS rule 2: original raises; B_tug.msh (nameless root) now imports. Only reached where the original would raise.
+- Quirk 15 (EOF inside node stream) | may loop forever / misparse | MshFormatError "Unexpected end of file inside the node stream ..." | spec deviate-OK.
+- Quirk 16 / 3.8 (short reads at physical EOF) | zeros silently read | any array or field past end of file is a read failure (standard layout -> recovery path; elsewhere MshFormatError) | spec deviate-OK.
+- Quirk 18 + 19 / D-M3 (index ranges past the index array in LOCAL 9.2 and GLOBAL index path, incl. after plane reconstruction) | IndexError aborts the import | triangle walk stops at the end of the index array; a warning is printed and reported | DECISIONS D-M3 / spec recommendation.
+- Quirk 20 (out-of-range face normal/uv index in the face path) | IndexError aborts the import | that corner gets a zero normal (Blender auto normal) / (0,0) UV; warning reported | rule 2.
+- Quirk 21 (singular state matrix) | ValueError aborts the import | bind for that node falls back to the node-matrix chain (as for nodes without a state matrix); warning reported | spec deviate-OK.
+- Quirk 12 (.material decoding) | UnicodeDecodeError with the platform encoding aborts the import | on decode error the file is re-read as UTF-8 with replacement characters and parsed with the same rules | spec deviate-OK.
+- Quirk 24 (multi-select containing a .pak or other non-.msh) | every selected file is parsed as MSH (parse error aborts the rest) | non-.msh entries of a multi-selection are skipped with a warning | spec recommendation.
+- GLOBAL import of a 0-block file | IndexError | MshFormatError "MSH file contains no blocks" (message differs) | clearer error; still aborts.
+- Operator error handling (spec 15) | exceptions propagate out of execute() | execute() prints the traceback, reports the exception text as ERROR and returns CANCELLED | allowed by spec 15 (message text preserved).
+- PAK directory index (D-S1) | MSH copy files entries 0-based (wrong folder) | shared 1-based rule | DECISIONS D-S1 (implemented in shared pak.py).
+- PAK cache / marker names (D-S2) | io_scene_bz2xsi/pak_cache, .io_scene_bz2xsi_pak_complete | toolkit names from shared pak.py | DECISIONS D-S2.
+- PAK asset enum (D-S3) | re-reads the PAK on every redraw | cached per (path, mtime) via shared pak.asset_enum_items | DECISIONS D-S3.
+- Menu / extractor (CONTRACT, D-S5) | MSH menu function also added "Battlezone II PAK Extractor (.pak)" with its own operator | MSH menu function adds only "Battlezone II MSH / PAK (.msh, .pak)" (import_scene.bztk_bz2_msh); the single shared extractor lives in pak_ui | CONTRACT operator identity.
+- D-M1 (Vertex Colors option) | no-op | kept as a no-op (no colour attribute) | DECISIONS D-M1 — known no-op, not a deviation in behaviour.
+- Blender 5.x material blend mode | blend_method = 'HASHED' (untested on 5.x) | blend_method set when the property exists (it does on 4.5 and 5.2), else surface_render_method = 'DITHERED'; use_nodes only touched when node_tree is missing | D-X/M.
+- Rest-key slot order (spec 13.2 step 4) | slots created for the rest keys of "animated objects" a clip did not key appear in an order that changes from run to run (the same file gives a different order in each parity profile; evidently an unordered-set walk) | slots are created in a fixed order (objects in the order they were first keyed) | the original's order is not reproducible; slot names/identifiers, keyed channels and F-curves are the same set, only the position in `action.slots` differs. Parity harness reports these as `actions.slots` until it compares slots as an unordered set (bvcons_idle, fvgorgon_skel, fvrapier00, fvghoul_skel, ivltwalk_skel, ispilo_rifle_skel*, fwrifl_cockpit_stand*).
