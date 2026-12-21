@@ -241,6 +241,7 @@ class XSIExporter:
     def run(self):
         opt = self.opt
         scene = self.scene
+        leave_edit_mode(self.context)
         self.depsgraph = self.context.evaluated_depsgraph_get()
         original_frame = scene.frame_current
         if opt["export_animations"] and scene.frame_current != scene.frame_start:
@@ -493,3 +494,16 @@ def save(context, filepath, **options):
         if key in options:
             merged[key] = options[key]
     return XSIExporter(context, filepath, merged).run()
+
+
+def leave_edit_mode(context):
+    """Switch to Object Mode so pending Edit Mode changes are written back and
+    evaluated meshes have their data. Does nothing in Object Mode."""
+    import bpy
+
+    if context.mode == 'OBJECT':
+        return
+    try:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    except RuntimeError as exc:
+        print(f"[bz2] could not leave {context.mode}: {exc}")

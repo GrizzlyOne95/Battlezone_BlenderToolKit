@@ -244,14 +244,24 @@ class PakArchive:
 
     extract_entry = extract
 
-    def extract_all_paths(self, dest_dir, overwrite=False):
+    def extract_all_paths(self, dest_dir, overwrite=False, skip_unsafe=False):
         """Extract every entry in table order; returns one output path per
-        entry (duplicates included)."""
+        entry (duplicates included).
+
+        With ``skip_unsafe`` an entry whose archive path would leave
+        ``dest_dir`` (``..``, a drive letter) is skipped with a console warning
+        instead of aborting the whole extraction (used for the import cache)."""
         written = []
         with open(self.path, "rb") as handle:
             for entry in self.entries:
-                out_path = os.path.join(
-                    dest_dir, safe_relative_path(entry.archive_path))
+                try:
+                    relative = safe_relative_path(entry.archive_path)
+                except PakError as exc:
+                    if not skip_unsafe:
+                        raise
+                    print(f"[bz2 pak] skipped unsafe entry {entry.archive_path!r}: {exc}")
+                    continue
+                out_path = os.path.join(dest_dir, relative)
                 parent = os.path.dirname(out_path)
                 if parent:
                     os.makedirs(parent, exist_ok=True)
@@ -295,7 +305,7 @@ def ensure_extracted_archive(pak_path, cache_dir=None):
             current = handle.read().strip()
     if current != expected:
         os.makedirs(root, exist_ok=True)
-        archive.extract_all_paths(root, overwrite=True)
+        archive.extract_all_paths(root, overwrite=True, skip_unsafe=True)
         with open(marker, "w", encoding="utf-8", newline="") as handle:
             handle.write(expected)
     return archive, root
@@ -357,3 +367,21 @@ def asset_enum_items(filepath, extension):
         items = [("", f"PAK read failed: {exc}", "")]
     _ENUM_CACHE[slot] = (key, items)
     return items
+
+
+def resolve_cache_dir_text(text, blend_filepath):
+    """Turn the PAK Cache field into a directory, or None for the default.
+
+    A Blender-relative ``//`` path is expanded against the saved .blend file;
+    with an unsaved file it raises :class:`PakError` instead of resolving to the
+    filesystem root or a network share.
+    """
+    text = (text or "").strip()
+    if not text:
+        return None
+    if text.startswith("//"):
+        if not blend_filepath:
+            raise PakError("Save the .blend file before using a // PAK Cache path, "
+                           "or enter an absolute path")
+        text = os.path.join(os.path.dirname(blend_filepath), text[2:])
+    return text

@@ -13,3 +13,8 @@ One line each: id | original | new | why.
 - asset enum, mtime read error | would raise inside the enum callback | returns `PAK read failed: <error>` item | robustness (race between exists() and getmtime()).
 - bcn.repair_image return value | original replaced the image in place inside the loader | returns the replacement image (truthy) or None instead of a plain bool, because the passed image is removed | API shape only; CONTRACT said `-> bool`, truthiness is the same.
 - bcn.repair_image with a 0-width or 0-height BC4/BC5 header | images.new with a zero size would fail | skipped, empty image kept | rule 2: crash.
+
+## Review fixes (after the parity runs)
+
+- REV-4 PAK import cache | one entry with `..` or a drive letter aborted extraction of the whole cache, so no asset of that PAK could be imported | the import cache skips such entries with a console warning; the Extract PAK operator still stops with the original error | found by code review.
+- REV-5 PAK Cache field `//path` | XSI used it unexpanded when the .blend was unsaved and MSH never expanded it, so it pointed at the filesystem root or a network share | both importers expand `//` against the saved .blend and report an error when the .blend is unsaved | found by code review.

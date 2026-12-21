@@ -323,6 +323,7 @@ class XSIImporter:
     # -- main ---------------------------------------------------------------
     def run(self):
         opt = self.opt
+        leave_edit_mode(self.context)
         doc = xsi.read_xsi(self.filepath, skip_patterns(opt))
         self.doc = doc
 
@@ -828,3 +829,16 @@ def load(context, filepath, *, texture_search_root=None, **options):
         if key in options:
             merged[key] = options[key]
     return XSIImporter(context, filepath, merged, texture_search_root).run()
+
+
+def leave_edit_mode(context):
+    """Switch to Object Mode so pending Edit Mode changes are written back and
+    evaluated meshes have their data. Does nothing in Object Mode."""
+    import bpy
+
+    if context.mode == 'OBJECT':
+        return
+    try:
+        bpy.ops.object.mode_set(mode='OBJECT')
+    except RuntimeError as exc:
+        print(f"[bz2] could not leave {context.mode}: {exc}")

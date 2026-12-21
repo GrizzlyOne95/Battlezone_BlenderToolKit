@@ -28,3 +28,9 @@
 ## Known remaining difference
 
 - REM-1 - `quat_anims_to_euler` + `remove_negative_rotations` (profiles all_on, anims_euler; 4 corpus files: bvcons_IDLE, bvcons_Cons, fvghoul_skel, fvghoul_morph) - for keys whose Euler angle is exactly +-pi (w = 0 half-turns) the original stores 3.14159274 where the new code stores 3.14159250 (or the reverse): one float32 ulp (2.4e-7 rad), from the sign of a zero matrix element deciding atan2(+-0, -1) before the modulo. Rotations are equivalent; the parity dump shows it only as 1e-5 rounding flips (within tolerance). Tried 3x3/4x4, conjugate/inverse, canonical-quaternion and compatible-Euler variants; none reproduces the original's choice for all keys, so it is left as is.
+
+## Review fixes (after the parity runs)
+
+- REV-1 - exporting while an object is in Edit Mode wrote the frame without its mesh, or raised with a generative modifier - the exporter switches to Object Mode first, so the mesh is exported as shown - found by code review; not covered by the corpus.
+- REV-2 - importing while another object is in Edit Mode left that object in Edit Mode with its edits unsaved - the importer switches to Object Mode first - found by code review.
+- REV-3 - a PAK read error during import surfaced as a raw Python traceback - reported as `PAK read failed: <error>` and the import is cancelled (also in the MSH importer).

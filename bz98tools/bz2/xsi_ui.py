@@ -221,10 +221,12 @@ class BZTK_OT_bz2_xsi_import(bpy.types.Operator, ImportHelper):
             if not asset:
                 self.report({'ERROR'}, "Select an XSI asset inside the PAK archive")
                 return {'CANCELLED'}
-            cache_text = self.pak_cache_dir.strip()
-            if cache_text.startswith("//") and bpy.data.filepath:
-                cache_text = bpy.path.abspath(cache_text)  # deviation D-35
-            extracted, root = pak.extract_for_import(self.filepath, asset, cache_text)
+            try:
+                cache_dir = pak.resolve_cache_dir_text(self.pak_cache_dir, bpy.data.filepath)
+                extracted, root = pak.extract_for_import(self.filepath, asset, cache_dir or "")
+            except (pak.PakError, OSError, UnicodeDecodeError) as exc:
+                self.report({'ERROR'}, f"PAK read failed: {exc}")
+                return {'CANCELLED'}
             keywords["filepath"] = extracted
             keywords["find_textures"] = True
             keywords["texture_search_root"] = root

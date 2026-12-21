@@ -46,9 +46,10 @@ Full list: `docs/bz2_cleanroom/DEVIATIONS_*.md`.
 - `tests/bz2_parity/` runs the original add-ons and the new code on the same files in
   headless Blender 5.2.6 and compares the results: 184 XSI and 172 MSH files from public
   Battlezone repositories, 27 option profiles, 4,091 runs. 3,932 are identical, 35 differ
-  only below 1e-4 (float32 rounding at ±π Euler angles, and the order of MSH action slots,
-  which the original itself changes from run to run), 123 are files that crash the original
-  and import with the new code, and 1 is the PAK folder fix above. No mismatches.
+  by at most 1e-5 (float32 rounding, e.g. Euler keys at exactly ±π), 123 are files that
+  crash the original and import with the new code, and 1 is the PAK folder fix above. No
+  mismatches. MSH Action slots are compared as a set, because the original's own slot order
+  changes from run to run.
 - New bpy-free tests (`tests/test_bz2_*.py`) and Blender smoke tests
   (`tests/blender52_bz2_*.py`).
 - Blender 4.5 code paths are in place but were not run.

@@ -226,6 +226,25 @@ class PakTableTests(_TmpCase):
         with self.assertRaises(pak.PakError):
             pak.PakArchive(bad).extract_all(os.path.join(self.tmp, "bad"))
 
+    def test_import_cache_skips_unsafe_entries(self):
+        mixed = self.write("mixed.pak", build_pak(
+            ["..\\up", "ok"], [(1, "x.txt", b"x"), (2, "good.msh", b"msh")]))
+        cache = os.path.join(self.tmp, "cache")
+        extracted, root = pak.extract_for_import(mixed, "ok\\good.msh", cache)
+        self.assertEqual(root, cache)
+        with open(extracted, "rb") as handle:
+            self.assertEqual(handle.read(), b"msh")
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "up")))
+        self.assertTrue(os.path.isfile(os.path.join(cache, pak.MARKER_NAME)))
+
+    def test_cache_dir_text(self):
+        self.assertIsNone(pak.resolve_cache_dir_text("  ", ""))
+        self.assertEqual(pak.resolve_cache_dir_text(" /abs/c ", ""), "/abs/c")
+        self.assertEqual(pak.resolve_cache_dir_text("//c", os.path.join("x", "a.blend")),
+                         os.path.join("x", "c"))
+        with self.assertRaises(pak.PakError):
+            pak.resolve_cache_dir_text("//c", "")
+
     def test_cache_and_marker(self):
         stat = os.stat(self.path)
         expected_dir = os.path.join(

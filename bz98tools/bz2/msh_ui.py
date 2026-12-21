@@ -247,7 +247,13 @@ class BZTK_OT_bz2_msh_import(Operator, ImportHelper):
             if not asset:
                 self.report({'ERROR'}, "Select an MSH asset inside the PAK archive")
                 return {'CANCELLED'}
-            extracted, root = _extract_pak_asset(self.filepath, asset, self.pak_cache_dir)
+            from . import pak
+            try:
+                cache_dir = pak.resolve_cache_dir_text(self.pak_cache_dir, bpy.data.filepath)
+                extracted, root = _extract_pak_asset(self.filepath, asset, cache_dir or "")
+            except (pak.PakError, OSError, UnicodeDecodeError) as exc:
+                self.report({'ERROR'}, f"PAK read failed: {exc}")
+                return {'CANCELLED'}
             keywords["filepath"] = extracted
             keywords["find_textures"] = True
             keywords["texture_search_root"] = root
