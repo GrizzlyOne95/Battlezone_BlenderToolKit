@@ -1069,7 +1069,7 @@ def bCollectMeshData(operator, meshData, selectedObjects, export_params):
             export_params["export_tangents"] = export_params["export_binormals"] = False
         if export_params["export_tangents"]:
             mesh.calc_tangents(uvmap=mesh.uv_layers.active.name)
-        else:
+        elif hasattr(mesh, "calc_normals_split"):
             mesh.calc_normals_split()
 
         # pick uv data

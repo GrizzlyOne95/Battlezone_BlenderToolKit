@@ -3142,9 +3142,12 @@ class bzbutton_mapsizedn(bpy.types.Operator):
             # Select new user map for user.
             bpy.context.view_layer.objects.active = NewMap
             bpy.data.objects[NewMap.name].select_set(True)
-            bpy.ops.object.shade_smooth(
-                use_auto_smooth=True, auto_smooth_angle=0.872665
-            )
+            if bpy.app.version < (4, 1, 0):
+                bpy.ops.object.shade_smooth(
+                    use_auto_smooth=True, auto_smooth_angle=0.872665
+                )
+            else:
+                bpy.ops.object.shade_smooth()
 
             # If any objects are present in the map, scale their positions proportionately to the size increase.
 

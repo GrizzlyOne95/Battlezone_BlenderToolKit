@@ -70,7 +70,7 @@ class _TmpCase(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write(self, rel, data):
-        path = os.path.join(self.tmp, rel)
+        path = os.path.normpath(os.path.join(self.tmp, rel))
         os.makedirs(os.path.dirname(path) or self.tmp, exist_ok=True)
         with open(path, "wb") as handle:
             handle.write(data)
