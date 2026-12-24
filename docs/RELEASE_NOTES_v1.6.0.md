@@ -23,6 +23,11 @@ can ship under its GPL-3.0 licence.
 - **File > Import > Battlezone II PAK Extract (.pak):** one extractor for both formats.
 - Softimage `.pic` decoding (optional PNG copies), `.dxtbz2` to `.dds` conversion and
   BC4/BC5 DDS decoding with normal-map Z reconstruction.
+- **Pure-Python Ogre binary <-> XML converter (`bz98tools/ogretools/ogre_xml_codec.py`):**
+  replaces the crash-prone `OgreXMLConverter.exe` (`0xC0000005`) as the default converter
+  in `OgreImport.py` and `OgreExport.py` (with standalone CLI drop-in support and a fix
+  for the pre-existing `keep_xml=True` skeleton export bug). Custom external converter
+  paths remain supported.
 
 Every option keeps the identifier, label, description and default of the original add-on.
 
