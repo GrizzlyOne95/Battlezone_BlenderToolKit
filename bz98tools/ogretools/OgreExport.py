@@ -1495,47 +1495,38 @@ def bCollectMaterialData(blenderMeshData, selectedObjects):
 def XMLtoOGREConvert(
     blenderMeshData, filepath, ogreXMLconverter, export_skeleton, keep_xml
 ):
+    from .xml_converter_run import convert_ogre_file
 
-    if ogreXMLconverter is None:
-        return False
-
-    # for mesh
-    # use Ogre XML converter  xml -> binary mesh
+    # for mesh: xml -> binary mesh
     try:
         xmlFilepath = filepath + ".xml"
-        if not _run_converter([ogreXMLconverter, xmlFilepath]):
+        if not convert_ogre_file(xmlFilepath, filepath, converter=ogreXMLconverter):
+            return False
+        if not os.path.isfile(filepath):
+            print("Could not find .mesh: ", filepath)
             return False
         # remove XML file if successfully converted
         if keep_xml is False and os.path.isfile(xmlFilepath):
             os.unlink("%s" % xmlFilepath)
-            if not os.path.isfile(
-                filepath
-            ):  # return false if the .mesh file wasn't generated
-                print("Could not find .mesh: ", filepath)
-                return False
-        else:
-            return False
 
         if "skeleton" in blenderMeshData and export_skeleton:
             # for skeleton
             skelFile = os.path.splitext(filepath)[0]  # removing .mesh
             skelFile = skelFile + ".skeleton"
             xmlFilepath = skelFile + ".xml"
-            if not _run_converter([ogreXMLconverter, xmlFilepath]):
+            if not convert_ogre_file(xmlFilepath, skelFile, converter=ogreXMLconverter):
+                return False
+            if not os.path.isfile(skelFile):
+                print("Could not find .skeleton: ", skelFile)
                 return False
             # remove XML file
             if keep_xml is False and os.path.isfile(xmlFilepath):
                 os.unlink("%s" % xmlFilepath)
-                if not os.path.isfile(
-                    skelFile
-                ):  # return false if the .skeleton file wasn't generated
-                    print("Could not find .skeleton: ", skelFile)
-                    return False
 
         return True
 
-    except:
-        print("Error: Could not run", ogreXMLconverter)
+    except Exception as exc:
+        print("Error: Could not convert Ogre XML:", exc)
         return False
 
 

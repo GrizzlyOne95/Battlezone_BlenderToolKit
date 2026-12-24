@@ -1491,19 +1491,18 @@ def matchFace(face, vertices, mesh, index):
 
 
 def convertXML(convertor, filename, use_existing=True):
+    from .xml_converter_run import convert_ogre_file
+
     print("create xml", filename)
     if filename.endswith(".xml"):
         return True
     elif use_existing and os.path.isfile(filename + ".xml"):
         return True
-    elif convertor is None:
-        return False
     else:
-        print("Execute: ", convertor, filename)
         try:
-            return _run_converter([convertor, filename], filename + ".xml")
-        except:
-            print("Error: Could not run", convertor)
+            return convert_ogre_file(filename, filename + ".xml", converter=convertor)
+        except Exception as exc:
+            print("Error: Could not convert", filename, exc)
             return False
 
 

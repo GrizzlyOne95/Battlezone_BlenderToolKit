@@ -84,12 +84,7 @@ GEO_FACE_PLANE_MODE_ITEMS = (
 
 
 def get_default_ogre_xml_converter():
-    """Try to find OgreXMLConverter.exe in the bundled ogretools folder."""
-    addon_dir = os.path.dirname(__file__)
-    candidate = os.path.join(addon_dir, "ogretools", "OgreXMLConverter.exe")
-    if os.path.isfile(candidate):
-        return candidate
-    # Fallback: empty string; user can pick it manually
+    """Default to empty string so OgreImport/OgreExport use the built-in pure-Python codec."""
     return ""
 
 
@@ -7028,7 +7023,7 @@ class BZ98TOOLS_OT_import_bzr_mesh(bpy.types.Operator, ImportHelper):
 
     xml_converter: StringProperty(
         name="XML Converter",
-        description="Path to OgreXMLConverter.exe",
+        description="Optional path to external OgreXMLConverter executable (leave blank for built-in pure-Python converter)",
         default=get_default_ogre_xml_converter(),
         # subtype='FILE_PATH',
     )
@@ -7145,7 +7140,7 @@ class BZ98TOOLS_OT_export_bzr_mesh(bpy.types.Operator, ExportHelper):
 
     xml_converter: StringProperty(
         name="XML Converter",
-        description="Path to OgreXMLConverter.exe",
+        description="Optional path to external OgreXMLConverter executable (leave blank for built-in pure-Python converter)",
         default=get_default_ogre_xml_converter(),
         subtype="FILE_PATH",
     )
