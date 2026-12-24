@@ -6,12 +6,7 @@ import bpy
 
 
 def get_default_ogre_xml_converter():
-    """Try to find OgreXMLConverter.exe in the bundled ogretools folder."""
-    addon_dir = os.path.dirname(os.path.dirname(__file__))
-    candidate = os.path.join(addon_dir, "ogretools", "OgreXMLConverter.exe")
-    if os.path.isfile(candidate):
-        return candidate
-    # Fallback: empty string; user can pick it manually
+    """Default to empty string so OgreImport/OgreExport use the built-in pure-Python codec."""
     return ""
 
 
