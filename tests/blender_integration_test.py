@@ -224,7 +224,16 @@ for slot, raw in enumerate(parsed.band_records(0)):
     if n != "null":
         names[n] = g
 check("base parts exported", set(names) >= {"sim1", "flr1", "rot1", "nac1", "pov1"}, sorted(names))
-check("spinner helper slot follows target", any(g.type == 15 for g in names.values()))
+raw_records = list(parsed.band_records(0))
+spin_slot = next((i for i, raw in enumerate(raw_records) if raw[:4].lower() == b"sim1"), -1)
+check("spinner target is class 15", names["sim1"].type == 15, names["sim1"].type)
+# The engine reads bytes 104..115 of the target, which lie in the next record.
+rate = struct.unpack_from("<3f", raw_records[spin_slot] + raw_records[spin_slot + 1], 104)
+check(
+    "spinner rate is where the engine reads it, in turns per second",
+    all(abs(a - b) < 1e-6 for a, b in zip(rate, (0.0, 0.5 / 6.283185307179586, 0.0))),
+    rate,
+)
 check(
     "authored bounds preserved through PRESERVE mode",
     abs(names["sim1"].sphereradius - 42.0) < 1e-5,
@@ -270,7 +279,7 @@ re_root = next(
 check("root found after import", re_root is not None)
 if re_root is not None:
     gp = re_root.GEOPropertyGroup
-    check("imported type preserved", int(gp.GEOType) == 60, gp.GEOType)
+    check("spinner target stays a normal part of type 15", int(gp.GEOType) == 15 and not gp.IsSpinnerHelper, gp.GEOType)
     check("bounds mode defaults to PRESERVE", gp.BoundsMode == "PRESERVE")
     check(
         "imported bounds values restored",
@@ -293,12 +302,14 @@ if re_pov is not None:
         int(re_pov.GEOPropertyGroup.GEOType) == 40,
     )
 
-re_spinner = next((o for o in objs if o.name.lower().startswith("spn1")), None)
+re_spinner = next((o for o in objs if o.GEOPropertyGroup.IsSpinnerHelper), None)
 check("spinner helper recreated", re_spinner is not None)
 if re_spinner is not None:
     check(
-        "spinner helper flagged",
-        bool(re_spinner.GEOPropertyGroup.IsSpinnerHelper),
+        "spinner helper settings survive",
+        re_spinner.GEOPropertyGroup.SpinnerTarget.lower().startswith("sim1")
+        and abs(re_spinner.GEOPropertyGroup.SpinnerSpeed - 0.5) < 1e-5
+        and abs(re_spinner.GEOPropertyGroup.SpinnerAxis[1] - 1.0) < 1e-5,
     )
 
 check("VLOC entries stored on scene", len(scene.bz_vloc_chunks) == 1)

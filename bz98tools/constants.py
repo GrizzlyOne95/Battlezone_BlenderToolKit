@@ -416,7 +416,7 @@ DUAL_COMPONENT_INFO_LINES = (
 ADVANCED_VDF_INFO_LINES = (
     "Advanced VDF editing support:",
     "",
-    "Spinner helpers: create a dummy/helper GEO after the target, set it as a Spinner Helper, assign Spinner Target, Axis, and Speed. Export writes Type 15 behavior without manual hex editing.",
+    "Spinner helpers: create a helper for the part that should turn, then set Spinner Target, Axis, and Speed. Export makes the target Type 15 and writes the helper right behind it, where the engine reads the rate.",
     "Axis vector direction controls spin axis; vector magnitude times speed is angular speed in radians per second.",
     "",
     "Raw transform scaling: enable Use Raw VDF Matrix in Experimental, then edit the 12 floats in right, up, front, position order.",

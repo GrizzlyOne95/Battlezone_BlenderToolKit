@@ -110,6 +110,9 @@ def load(
         fileContent = file.read()
 
     parsed = vdf_file.parse_vdf(fileContent)
+    parsed.records, spinner_targets = semantics.unpack_vdf_spinners(
+        parsed.records, parsed.geocount
+    )
 
     scene = context.scene
     target_collection = _get_target_collection(context)
@@ -448,7 +451,7 @@ def load(
                             "ObjectFlags bit 0x200 (destroyed seed) is set on import; the engine treats this object as dead from spawn.",
                         )
 
-                    if GEO.type == 15:
+                    if GEO.type == 15 and not (band == 0 and slot in spinner_targets):
                         x, y, z = GEO.matrix[0], GEO.matrix[1], GEO.matrix[2]
                         magnitude = (x * x + y * y + z * z) ** 0.5
                         if magnitude > 1e-8:

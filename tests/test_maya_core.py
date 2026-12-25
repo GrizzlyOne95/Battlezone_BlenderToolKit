@@ -715,7 +715,8 @@ class AuthoringFileTests(unittest.TestCase):
         back = vdf_io.read_vdf(out)
         by_name = {n.name: n for n in back.nodes}
         body = by_name["tst11bdy"].props
-        self.assertEqual(body["type"], 60)
+        self.assertEqual(body["type"], 15)  # the engine only turns parts that are class 15 themselves
+        self.assertFalse(body.get("is_spinner"))
         self.assertEqual(body["flags"], 0x40000001 | 0x2000 | (3 << 16))
         self.assertEqual(body["bounds_mode"], "PRESERVE")
         np.testing.assert_allclose(body["geocenter"], [1.5, 2.5, 3.5], atol=TOL)  # stored, not recomputed
@@ -1915,9 +1916,11 @@ class StockSweepRegressionTests(unittest.TestCase):
             scene.nodes.append(node)
             previous = node.name
         path = os.path.join(self.tmp, "sp.vdf")
-        vdf_io.write_vdf(scene, path)
-        names = {n.name for n in vdf_io.read_vdf(path).nodes}
-        self.assertTrue({"abc11sp1", "abc11sp2", "abc11sp3"} <= names)
+        warnings = vdf_io.write_vdf(scene, path)
+        back = vdf_io.read_vdf(path).nodes
+        self.assertEqual(sum(bool((n.props or {}).get("is_spinner")) for n in back), 3)
+        self.assertTrue(any("targets another helper" in w for w in warnings))
+        self.assertTrue(any("has its own mesh" in w for w in warnings))
 
     def test_lod_part_without_a_lod1_twin_is_dropped_like_blender(self):
         scene = self._scene()
