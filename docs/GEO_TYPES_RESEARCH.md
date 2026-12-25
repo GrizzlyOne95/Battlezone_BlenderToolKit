@@ -340,10 +340,15 @@ if (param_2->Class == 0xf) {
 - Caveat resolved: VDF records are only 100 bytes, so for a VDF spinner the engine reads
   `ddr` from the **next record's name bytes 0–3** (as an int) and the Target vector from
   **name bytes 4–7 plus the next record's first two matrix floats** (record layout:
-  name@0, matrix@8, parent@56, class@92, flags@96). This is precisely why the toolkit's
-  spinner-helper convention places a dummy/helper GEO *after* the target — the helper's
-  trailing name chars and leading matrix values encode axis and speed. Byte-exact mapping
-  confirmed from `NewObj` + the 100-byte VGEO stride.
+  name@0, matrix@8, parent@56, class@92, flags@96). The toolkit therefore places a helper
+  record right *after* the target. Byte-exact mapping confirmed from `NewObj` + the
+  100-byte VGEO stride.
+- Verified in Battlezone 98 Redux (2026-12-24): the part turns only if **its own class is
+  15**. A class-15 helper behind a part of another class turns nothing, and an eight-letter
+  helper name is read as a huge X rate. The exporters write the target as class 15 and name
+  the helper `SP01`, `SP02`, … with the X rate in name bytes 4–7, Y in `matrix[0]` and Z in
+  `matrix[1]`, converted from radians to revolutions per second. On a building the spinner
+  only turned while the building had power.
 
 ### 5.3 Disk bounding spheres stay authoritative for SCROUNGE(11) and PARKING_LOT(81)
 
@@ -610,8 +615,8 @@ dedupes identical positions (< 0.0001² distance).
    auto-created under each nacelle (75).
 8. **Fix the 8/9 labels**: they are the drivable-floor controls (§5.1), not inert.
 9. Document spinner tuning via the SDF tail ints (§5.2) — including that values are
-   revolutions/second per axis and that spinners stop when destroyed; flag the VDF-record
-   caveat as untested.
+   revolutions/second per axis and that spinners stop when destroyed; VDF spinners need a
+   class-15 target with a helper record behind it.
 10. Optional validation info: steep faces (>≈66° from horizontal) never become hover floor;
     scrounge/parking-lot parts keep their authored bounding spheres.
 11. Potential future feature: a VLOC chunk writer (§5.6) — engine-verified injection of

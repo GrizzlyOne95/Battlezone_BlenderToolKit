@@ -469,8 +469,8 @@ def build_nodes(records, folder: str, scene: Scene, extra_props=None, quiet_dupl
             props["pov_helper"] = True
         if extra_props is not None:
             props.update(extra_props(geo_data))
-        if part_type == SPINNER_TYPE:
-            # Spinner records store axis * speed in the first three floats, not a rotation.
+        if part_type == SPINNER_TYPE and not getattr(geo_data, "is_spinner_target", False):
+            # Spinner helpers hold axis * speed in the first three floats, not a rotation.
             x, y, z = matrix12[0:3]
             speed = (x * x + y * y + z * z) ** 0.5
             props["is_spinner"] = True
@@ -689,6 +689,10 @@ def make_layout(scene: Scene, warnings: List[str]) -> Layout:
     return layout
 
 
+def _spinner_target(props) -> str:
+    return str(props.get("spinner_target") or "").lower()[:8]
+
+
 def _order_spinner_helpers(layout: Layout) -> None:
     """Spinner helpers are written right after their target slot (export_vdf.py)."""
     slot_names = [name for _key, name in layout.placed]
@@ -699,7 +703,7 @@ def _order_spinner_helpers(layout: Layout) -> None:
         props = layout.entries[name].props or {}
         if int(props.get("type", -1)) != SPINNER_TYPE or not props.get("is_spinner"):
             continue
-        target = str(props.get("spinner_target") or "").lower()[:8]
+        target = _spinner_target(props)
         if target and target != name and target in slot_names:
             helpers.setdefault(target, []).append(item)
             moved.add(name)
@@ -873,6 +877,7 @@ def read_vdf(path: str, import_options: Optional[Dict[str, object]] = None) -> S
 
     records = []  # (lod, GEOData, owner)
     owners: Dict[int, str] = {}
+    parsed.records, spinner_targets = semantics.unpack_vdf_spinners(parsed.records, parsed.geocount)
     for lod, band in enumerate(LOD_BANDS, start=1):
         for slot in range(parsed.geocount):
             index = band * parsed.geocount + slot
@@ -884,6 +889,7 @@ def read_vdf(path: str, import_options: Optional[Dict[str, object]] = None) -> S
                 continue
             if lod == 1:
                 owners[slot] = geo_data.name.lower()
+                geo_data.is_spinner_target = slot in spinner_targets
             records.append((lod, geo_data, owners.get(slot)))
 
     build_nodes(records, os.path.dirname(os.path.abspath(path)), scene)
@@ -1016,6 +1022,19 @@ def write_vdf(scene: Scene, path: str, write_geos: bool = True, face_plane_mode:
         vdf_classes.serialize_section(null_geo), LOD_BANDS, BAND_COUNT, empty_record=bytes(100),
         write_geos=write_geos, face_plane_mode=face_plane_mode,
     )
+    helper_slots = []
+    for slot in range(1, geocount):
+        props = layout.entries[layout.placed[slot][1]].props or {}
+        if int(props.get("type") or 0) != SPINNER_TYPE or not props.get("is_spinner") or props.get("use_raw_matrix"):
+            continue
+        if _spinner_target(props) == layout.placed[slot - 1][1]:
+            helper_slots.append(slot)
+            mesh = layout.entries[layout.placed[slot][1]].mesh
+            if mesh is not None and mesh.faces:
+                warnings.append(f"Spinner helper '{layout.placed[slot][1]}' has its own mesh, which the game will not load.")
+        else:
+            warnings.append(f"Spinner helper '{layout.placed[slot][1]}' has no target right before it and turns nothing.")
+    warnings.extend(semantics.pack_vdf_spinners(model.records, geocount, helper_slots))
     _write_damage_bands(model.records, layout, geocount, preserved, semantics, warnings)
 
     block = anim_io.build_anim(

@@ -114,6 +114,14 @@ def _normalize_target_name(target_name):
     return name[:8].lower()
 
 
+def _spinner_target_name(wrapper):
+    """LOD1 name of the part a spinner helper turns: its target, else its parent."""
+    raw_target = (getattr(wrapper.object.GEOPropertyGroup, "SpinnerTarget", "") or "").strip()
+    if not raw_target and wrapper.object.parent is not None:
+        raw_target = wrapper.object.parent.name
+    return _normalize_target_name(raw_target)
+
+
 def _enforce_spinner_helper_order(objects):
     """
     Ensure spinner helpers are written immediately after their target slot in LOD1.
@@ -149,11 +157,7 @@ def _enforce_spinner_helper_order(objects):
         if geo.type != 15 or not getattr(geo_props, "IsSpinnerHelper", False):
             continue
 
-        raw_target = (getattr(geo_props, "SpinnerTarget", "") or "").strip()
-        if not raw_target and obj.parent is not None:
-            raw_target = obj.parent.name
-
-        target = _normalize_target_name(raw_target)
+        target = _spinner_target_name(lod1_obj)
         if not target or target == name or target not in slot_by_name:
             continue
 
@@ -763,6 +767,29 @@ def export(
                 records[band * lodcount + slot] = damage_table.build_band_record(
                     slot, band
                 )
+
+    # Spinner helpers: the target becomes class 15 and the helper behind it
+    # carries the rate in the bytes the engine reads.
+    helper_slots = []
+    for slot in range(1, lodcount):
+        wrapper, before = objects[0][slot], objects[0][slot - 1]
+        if _is_null_blender_object(wrapper) or _is_null_blender_object(before):
+            continue
+        props = wrapper.object.GEOPropertyGroup
+        if (
+            wrapper.geo.type != semantics.SPINNER_CLASS
+            or not getattr(props, "IsSpinnerHelper", False)
+            or getattr(props, "UseRawVDFMatrix", False)
+        ):
+            continue
+        if _spinner_target_name(wrapper) == before.geo.name.lower():
+            helper_slots.append(slot)
+            if wrapper.object.type == "MESH" and len(wrapper.object.data.polygons):
+                print(f"[BZ VDF Export] Spinner helper '{wrapper.geo.name}' has its own mesh, which the game will not load.")
+        else:
+            print(f"[BZ VDF Export] Spinner helper '{wrapper.geo.name}' has no target right before it and turns nothing.")
+    for warning in semantics.pack_vdf_spinners(records, lodcount, helper_slots):
+        print(f"[BZ VDF Export] {warning}")
 
     # ------------------------------------------------------------------
     # Fill optional sections into the model.

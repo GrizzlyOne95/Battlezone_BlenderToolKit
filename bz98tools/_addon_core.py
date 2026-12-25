@@ -937,7 +937,7 @@ DUAL_COMPONENT_INFO_LINES = (
 ADVANCED_VDF_INFO_LINES = (
     "Advanced VDF editing support:",
     "",
-    "Spinner helpers: create a dummy/helper GEO after the target, set it as a Spinner Helper, assign Spinner Target, Axis, and Speed. Export writes Type 15 behavior without manual hex editing.",
+    "Spinner helpers: create a helper for the part that should turn, then set Spinner Target, Axis, and Speed. Export makes the target Type 15 and writes the helper right behind it, where the engine reads the rate.",
     "Axis vector direction controls spin axis; vector magnitude times speed is angular speed in radians per second.",
     "",
     "Raw transform scaling: enable Use Raw VDF Matrix in Experimental, then edit the 12 floats in right, up, front, position order.",
@@ -1746,20 +1746,20 @@ class GEOPropertyGroup(bpy.types.PropertyGroup):
 
     IsSpinnerHelper: bpy.props.BoolProperty(
         name="Spinner Helper",
-        description="Treat this GEO as a spinner controller helper for VDF export",
+        description="Use this empty to turn its Spinner Target in a VDF. It has no mesh of its own in game",
         default=False,
     )
 
     SpinnerTarget: bpy.props.StringProperty(
         name="Spinner Target",
-        description="Object name this spinner helper should be written after in VDF",
+        description="Object that should turn. Export makes it Type 15 and writes this helper right behind it",
         default="",
         maxlen=64,
     )
 
     SpinnerAxis: bpy.props.FloatVectorProperty(
         name="Spinner Axis",
-        description="Spinner axis vector in VDF coordinates; direction = axis, magnitude = radians/sec when speed is 1",
+        description="Axis in the target's own VDF coordinates (X right, Y up, Z forward); magnitude = radians/sec when speed is 1",
         size=3,
         default=(1.0, 0.0, 0.0),
     )
@@ -3747,7 +3747,7 @@ class BZ98TOOLS_PT_geo_vdf(bpy.types.Panel):
             layout.prop(geo, "SpinnerSpeed")
             _draw_wrapped_label(
                 layout,
-                "Spinner helpers export as GEO Type 15 and are written after their target slot.",
+                "Export makes the target Type 15 (it loses any turret, nacelle or similar role) and writes this helper right behind it.",
                 icon="INFO",
                 width=56,
             )

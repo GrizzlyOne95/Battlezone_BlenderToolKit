@@ -172,6 +172,113 @@ BRIDGE_CLASS = 8
 FLOOR_CLASS = 9
 SPINNER_CLASS = 15
 
+# VDF spinners. NewObj seeds a class-15 part's rate from bytes 104..115 of its
+# record, in revolutions per second about the part's own X, Y and Z. VDF records
+# are only 100 bytes long, so those bytes belong to the *next* record: its name
+# bytes 4..7 (X) and its first two matrix floats (Y, Z). The part that should
+# turn must be class 15 itself, and the helper record right behind it carries
+# the rate. Verified in Battlezone 98 Redux; see docs/GEO_TYPES_RESEARCH.md 5.2.
+# The helper therefore keeps only four letters of a name: SP01, SP02 and so on.
+MAX_VDF_SPINNERS = 99
+_VDF_RECORD_SIZE = 100
+_TAU = 6.283185307179586
+# Classes the engine drives by class id; as a spinner the part loses that role.
+_DRIVEN_CLASSES = frozenset({40, 65, 66, 67, 68, 70, 71, 72, 73, 74, 75, 76, 77})
+
+
+def _record_text(raw):
+    return bytes(raw).split(b"\0", 1)[0].decode("ascii", "ignore")
+
+
+def _is_packed_helper(raw):
+    return (
+        len(raw) >= _VDF_RECORD_SIZE
+        and raw[:2] == b"SP"
+        and bytes(raw[2:4]).isdigit()
+        and struct.unpack_from("<i", raw, 92)[0] == SPINNER_CLASS
+    )
+
+
+def _reparent(records, geocount, old_name, new_name):
+    for index in range(min(geocount, len(records))):
+        if records[index][56:64] == old_name:
+            child = bytearray(records[index])
+            child[56:64] = new_name
+            records[index] = bytes(child)
+
+
+def pack_vdf_spinners(records, geocount, helper_slots):
+    """Write authored spinner helpers the way the engine reads them, in place.
+
+    ``helper_slots`` are LOD1 slots whose record holds axis * speed (radians per
+    second) in its first three matrix floats and whose target is the slot right
+    before them. Returns a list of warnings.
+    """
+    warnings = []
+    helpers = set(helper_slots)
+    packed = 0
+    for slot in helper_slots:
+        if not 0 < slot < geocount:
+            continue
+        if slot - 1 in helpers:
+            warnings.append(
+                f"Spinner helper '{_record_text(records[slot][:8])}' targets another helper and turns nothing."
+            )
+            continue
+        if packed >= MAX_VDF_SPINNERS:
+            warnings.append(f"Only {MAX_VDF_SPINNERS} spinners per VDF are supported.")
+            break
+        packed += 1
+        target = bytearray(records[slot - 1])
+        helper = bytearray(records[slot])
+        old_class = struct.unpack_from("<i", target, 92)[0]
+        if old_class in _DRIVEN_CLASSES:
+            warnings.append(
+                f"'{_record_text(target[:8])}' becomes a spinner and loses its type {old_class} behavior."
+            )
+        struct.pack_into("<i", target, 92, SPINNER_CLASS)
+        x, y, z = struct.unpack_from("<3f", helper, 8)
+        old_name = bytes(helper[:8])
+        struct.pack_into("<4s3f", helper, 0, b"SP%02d" % packed, x / _TAU, y / _TAU, z / _TAU)
+        struct.pack_into("<7f", helper, 16, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0)
+        records[slot - 1] = bytes(target)
+        records[slot] = bytes(helper)
+        _reparent(records, geocount, old_name, bytes(helper[:8]))
+    return warnings
+
+
+def unpack_vdf_spinners(records, geocount):
+    """Reverse of :func:`pack_vdf_spinners` for the importers.
+
+    Returns ``(records, target_slots)``: a copy whose helper records have a
+    readable, unique name and axis * speed in radians per second again, and the
+    slots of the parts they turn (class 15, but not helpers).
+    """
+    records = list(records)
+    targets = set()
+    used = {_record_text(raw[:8]).lower() for raw in records[:geocount]}
+    for slot in range(1, min(geocount, len(records))):
+        raw = records[slot]
+        if not _is_packed_helper(raw):
+            continue
+        if struct.unpack_from("<i", records[slot - 1], 92)[0] != SPINNER_CLASS:
+            continue
+        helper = bytearray(raw)
+        x, y, z = struct.unpack_from("<3f", helper, 4)
+        stem = _record_text(records[slot - 1][:8])[:5].ljust(5, "1")
+        name = next(
+            (stem + tail for tail in ["spn"] + [f"s{i:02d}" for i in range(100)]
+             if (stem + tail).lower() not in used),
+            stem + "spn",
+        )
+        used.add(name.lower())
+        packed_name = bytes(helper[:8])
+        struct.pack_into("<8s3f", helper, 0, name.encode("ascii"), x * _TAU, y * _TAU, z * _TAU)
+        records[slot] = bytes(helper)
+        _reparent(records, geocount, packed_name, bytes(helper[:8]))
+        targets.add(slot - 1)
+    return records, targets
+
 
 def is_known_part_type(value):
     return int(value) in PART_TYPES
