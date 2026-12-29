@@ -90,6 +90,9 @@ jobs:
       - name: Legacy XML import survives degenerate faces in Blender 5.2
         run: python tests/blender52_legacy_degenerate_smoke.py
 
+      - name: Shared model checks catch every planted fault in Blender 5.2
+        run: python model_checks/prove.py
+
   native-ogre-oracle:
     runs-on: windows-latest
     needs: unit
